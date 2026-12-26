@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ElectroPro Prototype P-01</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 16px; color: #222; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { margin: 6px 0; }
+    button { padding: 8px 12px; margin: 4px 0; cursor: pointer; }
+    pre { background: #f4f6f8; border: 1px solid #d0d7de; padding: 10px; min-height: 180px; white-space: pre-wrap; }
+    .ok { color: #1a7f37; }
+    .fail { color: #cf222e; }
+  </style>
+</head>
+<body>
+  <h1>ElectroPro Prototype P-01</h1>
+  <p>Environment and Ruby &harr; JavaScript transport probe.</p>
+  <button id="run-self-test" type="button">Run bridge self-test</button>
+  <button id="repeat-self-test" type="button">Run self-test 5 times</button>
+  <p id="status">Not executed</p>
+  <pre id="output"></pre>
+
+  <script>
+    window.__pending = {};
+    window.__protoDispatchCount = 0;
+    window.__protoLastResponse = null;
+
+    window.__protoDispatch = function (envelope) {
+      window.__protoDispatchCount += 1;
+      window.__protoLastResponse = envelope;
+      document.getElementById('output').textContent = JSON.stringify(envelope, null, 2);
+      if (envelope && envelope.payload && envelope.payload.request_id && window.__pending[envelope.payload.request_id]) {
+        const entry = window.__pending[envelope.payload.request_id];
+        delete window.__pending[envelope.payload.request_id];
+        entry.resolve(envelope);
+      }
+      if (envelope && envelope.name === 'p01_report_acked') {
+        setStatus('Report acknowledged by Ruby', true);
+      }
+    };
+
+    function setStatus(text, ok) {
+      const el = document.getElementById('status');
+      el.textContent = text;
+      el.className = ok ? 'ok' : 'fail';
+    }
+
+    function nextRequestId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return window.crypto.randomUUID();
+      }
+      return 'p01-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+    }
+
+    function callRuby(methodName, payload, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        const requestId = nextRequestId();
+        const timer = setTimeout(() => {
+          delete window.__pending[requestId];
+          reject(new Error('timeout waiting for ' + requestId));
+        }, timeoutMs || 5000);
+        window.__pending[requestId] = {
+          resolve: (envelope) => {
+            clearTimeout(timer);
+            resolve(envelope);
+          }
+        };
+        try {
+          const request = JSON.stringify({
+            api_version: '1.0',
+            request_id: requestId,
+            method: methodName,
+            payload: payload || {}
+          });
+          sketchup[methodName](request);
+        } catch (error) {
+          clearTimeout(timer);
+          delete window.__pending[requestId];
+          reject(error);
+        }
+      });
+    }
+
+    async function runSelfTest() {
+      const beforeDispatch = window.__protoDispatchCount;
+      try {
+        const message = 'RU: Привет / UK: Привіт / EN: Hello';
+        const ping = await callRuby('p01_ping', message);
+        if (!ping.payload || !ping.payload.success) {
+          throw new Error('p01_ping failed');
+        }
+        if (ping.payload.data.echo !== message) {
+          throw new Error('Unicode payload changed');
+        }
+        if (!Number.isInteger(ping.payload.data.handler_registration_count) || ping.payload.data.handler_registration_count < 1) {
+          throw new Error('Invalid handler registration count');
+        }
+        const eventReply = await callRuby('p01_js_event', { kind: 'event-probe', unicode: 'Проверка' });
+        if (!eventReply.payload || eventReply.payload.received.unicode !== 'Проверка') {
+          throw new Error('JS event callback echo mismatch');
+        }
+        const dispatchDelta = window.__protoDispatchCount - beforeDispatch;
+        if (dispatchDelta !== 2) {
+          throw new Error('Expected 2 dispatch calls, got ' + dispatchDelta);
+        }
+        await callRuby('p01_report', {
+          result: 'passed',
+          dispatch_delta: dispatchDelta,
+          handler_registration_count: ping.payload.data.handler_registration_count,
+          sketchup_version: ping.payload.data.sketchup_version,
+          ruby_version: ping.payload.data.ruby_version,
+          user_agent: navigator.userAgent
+        });
+        setStatus('Self-test passed', true);
+      } catch (error) {
+        setStatus('Self-test failed: ' + error.message, false);
+        await callRuby('p01_report', { result: 'failed', error: error.message }).catch(() => {});
+      }
+    }
+
+    document.getElementById('run-self-test').addEventListener('click', runSelfTest);
+    document.getElementById('repeat-self-test').addEventListener('click', async () => {
+      for (let i = 0; i < 5; i += 1) {
+        await runSelfTest();
+      }
+    });
+  </script>
+</body>
+</html>

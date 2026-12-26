@@ -1,0 +1,22 @@
+{
+  "ui": {
+    "title": "Прототип локализации ElectroPro",
+    "greeting": "Здравствуйте, {name}!",
+    "project_devices": {
+      "one": "{count} устройство",
+      "few": "{count} устройства",
+      "many": "{count} устройств",
+      "other": "{count} устройства"
+    },
+    "units": {
+      "mm": "{value} мм",
+      "area": "{value} м²"
+    },
+    "annotation": {
+      "plan_title": "Электрощит: {project_name}",
+      "wall_note": "Установить на высоте {height} от пола"
+    },
+    "special": "Кавычки: «...» \" ' & < > — Привет / Привіт / Hello",
+    "dev_only_error": "Демонстрационное сообщение для проверки fallback."
+  }
+}

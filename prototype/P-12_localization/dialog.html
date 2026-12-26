@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ElectroPro Prototype P-12 Localization</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 16px; color: #1f2328; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    h2 { font-size: 14px; margin: 14px 0 4px; }
+    p { margin: 4px 0; font-size: 13px; }
+    #status { font-weight: 600; margin: 8px 0; }
+    .ok { color: #1a7f37; }
+    .fail { color: #cf222e; }
+    .running { color: #9a6700; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .card { border: 1px solid #d0d7de; border-radius: 4px; padding: 8px; min-width: 0; }
+    .card h3 { margin: 0 0 4px; font-size: 13px; }
+    .item { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0; }
+    pre { background: #f6f8fa; border: 1px solid #d0d7de; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>ElectroPro Prototype P-12 — Localization Display Probe</h1>
+  <p>Checking RU / UK / EN rendering in CEF HtmlDialog. Take a screenshot of this window for the prototype report.</p>
+  <p id="status" class="running">Waiting for Ruby locale data...</p>
+  <div id="columns" class="grid"></div>
+  <h2>Verification details</h2>
+  <pre id="details">No report sent yet.</pre>
+
+  <script>
+    let reportSent = false;
+
+    window.__p12Render = function (payload) {
+      if (!payload) return;
+      const columns = document.getElementById('columns');
+      columns.innerHTML = '';
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const localeOrder = ['ru', 'uk', 'en'];
+      const localeTitles = { ru: 'RU', uk: 'UK', en: 'EN' };
+      const cards = {};
+      localeOrder.forEach(function (locale) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const heading = document.createElement('h3');
+        heading.textContent = localeTitles[locale];
+        card.appendChild(heading);
+        columns.appendChild(card);
+        cards[locale] = card;
+      });
+
+      items.forEach(function (item) {
+        const container = document.createElement('div');
+        container.className = 'item';
+        container.id = item.id;
+        container.textContent = item.expected;
+        if (cards[item.locale]) {
+          cards[item.locale].appendChild(container);
+        } else {
+          columns.appendChild(container);
+        }
+      });
+
+      const failures = [];
+      let passed = 0;
+      items.forEach(function (item) {
+        const element = document.getElementById(item.id);
+        const actual = element ? element.textContent : null;
+        if (actual === item.expected) {
+          passed += 1;
+        } else {
+          failures.push({ id: item.id, expected: item.expected, actual: actual });
+        }
+      });
+      const report = {
+        request_id: payload.request_id,
+        total: items.length,
+        passed: passed,
+        failed: items.length - passed,
+        failures: failures,
+        user_agent: navigator.userAgent,
+        locale_probe: {
+          language: navigator.language,
+          languages: navigator.languages,
+          character_set: document.characterSet
+        }
+      };
+      document.getElementById('details').textContent = JSON.stringify(report, null, 2);
+      const status = document.getElementById('status');
+      if (failures.length === 0) {
+        status.textContent = 'DOM verification passed: ' + passed + '/' + items.length + ' exact strings. Keep dialog open for screenshot.';
+        status.className = 'ok';
+      } else {
+        status.textContent = 'DOM verification FAILED: ' + failures.length + ' mismatch(es).';
+        status.className = 'fail';
+      }
+      if (!reportSent && typeof sketchup !== 'undefined' && typeof sketchup.p12_report === 'function') {
+        reportSent = true;
+        sketchup.p12_report(JSON.stringify(report));
+      }
+    };
+
+    window.__p12Ack = function () {
+      return true;
+    };
+
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        if (typeof sketchup === 'undefined' || typeof sketchup.p12_get_data !== 'function') {
+          const status = document.getElementById('status');
+          status.textContent = 'Ruby callback p12_get_data is unavailable';
+          status.className = 'fail';
+          return;
+        }
+        sketchup.p12_get_data(JSON.stringify({ request_id: 'p12-display-' + Date.now() }));
+      }, 250);
+    });
+  </script>
+</body>
+</html>

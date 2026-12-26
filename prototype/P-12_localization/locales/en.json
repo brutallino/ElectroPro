@@ -1,0 +1,20 @@
+{
+  "ui": {
+    "title": "ElectroPro localization prototype",
+    "greeting": "Hello, {name}!",
+    "project_devices": {
+      "one": "{count} device",
+      "other": "{count} devices"
+    },
+    "units": {
+      "mm": "{value} mm",
+      "area": "{value} m²"
+    },
+    "annotation": {
+      "plan_title": "Electrical plan: {project_name}",
+      "wall_note": "Install at {height} above floor"
+    },
+    "special": "Quotes: \" ' & < > — Hello / Привет / Привіт",
+    "dev_only_error": "Demonstration message for missing-key fallback."
+  }
+}

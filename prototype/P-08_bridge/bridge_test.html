@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ElectroPro Prototype P-08 Bridge</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 16px; color: #1f2328; }
+    h1 { font-size: 18px; margin: 0 0 6px; }
+    p { margin: 4px 0; font-size: 13px; }
+    #status { font-weight: 600; margin: 10px 0; }
+    .ok { color: #1a7f37; }
+    .fail { color: #cf222e; }
+    .running { color: #9a6700; }
+    pre { background: #f6f8fa; border: 1px solid #d0d7de; padding: 10px; max-height: 360px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+    button { padding: 6px 10px; margin: 4px 4px 4px 0; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>ElectroPro Prototype P-08 — HtmlDialog Bridge</h1>
+  <p>Automated payload, Unicode, concurrency, timeout, progress and close/reopen probe.</p>
+  <p id="status" class="running">Loading...</p>
+  <button id="rerun" type="button">Re-run full suite (new dialog session)</button>
+  <pre id="output">No results yet.</pre>
+
+  <script>
+    const pending = new Map();
+    const lateResponses = [];
+    const receivedEvents = [];
+    let requestSequence = 0;
+
+    window.__p08Dispatch = function (message) {
+      if (!message) return;
+      if (message.type === 'event') {
+        const event = message.event || {};
+        receivedEvents.push({
+          received_at: performance.now(),
+          name: event.name,
+          payload: event.payload || {}
+        });
+        renderEventSummary();
+        return;
+      }
+      if (message.type === 'response') {
+        const response = message.response || {};
+        const requestId = response.request_id;
+        const entry = pending.get(requestId);
+        if (entry) {
+          pending.delete(requestId);
+          clearTimeout(entry.timer);
+          entry.resolve(response);
+        } else {
+          lateResponses.push({ received_at: performance.now(), response: response });
+        }
+      }
+    };
+
+    function nextRequestId() {
+      requestSequence += 1;
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return window.crypto.randomUUID();
+      }
+      return 'p08-' + Date.now() + '-' + requestSequence + '-' + Math.random().toString(16).slice(2);
+    }
+
+    function callRuby(methodName, payload, timeoutMs, explicitRequestId) {
+      const requestId = explicitRequestId || nextRequestId();
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(requestId);
+          const error = new Error('timeout waiting for ' + methodName + ' request_id=' + requestId);
+          error.code = 'TIMEOUT';
+          error.request_id = requestId;
+          reject(error);
+        }, timeoutMs || 10000);
+        pending.set(requestId, { resolve: resolve, timer: timer });
+        try {
+          const envelope = JSON.stringify({
+            api_version: '1.0',
+            request_id: requestId,
+            method: methodName,
+            payload: payload || {}
+          });
+          sketchup.p08_request(envelope);
+        } catch (error) {
+          clearTimeout(timer);
+          pending.delete(requestId);
+          reject(error);
+        }
+      });
+    }
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function setStatus(text, kind) {
+      const element = document.getElementById('status');
+      element.textContent = text;
+      element.className = kind || 'running';
+    }
+
+    function outputJson(value) {
+      document.getElementById('output').textContent = JSON.stringify(value, null, 2);
+    }
+
+    let lastSummary = null;
+    function renderEventSummary() {
+      if (!lastSummary) return;
+      document.getElementById('output').textContent = JSON.stringify(lastSummary, null, 2) +
+        '\n\nReceived events: ' + receivedEvents.length + ', late responses: ' + lateResponses.length;
+    }
+
+    function maxGap(times) {
+      if (!times || times.length < 2) return null;
+      let max = 0;
+      for (let i = 1; i < times.length; i += 1) {
+        max = Math.max(max, times[i] - times[i - 1]);
+      }
+      return max;
+    }
+
+    function makeRepeatedChar(char, size) {
+      if (char.repeat) return char.repeat(size);
+      let result = '';
+      while (result.length < size) result += char;
+      return result.slice(0, size);
+    }
+
+    async function runReopenedSession(sessionResponse) {
+      const info = sessionResponse.data || {};
+      const checks = [];
+      const measurements = {};
+      checks.push({
+        name: 'dialog reopened successfully after close',
+        passed: info.open_count >= 2,
+        details: { open_count: info.open_count, is_reopened_session: info.is_reopened_session }
+      });
+      checks.push({
+        name: 'closed dialog reference recorded dropped delivery without crash',
+        passed: Array.isArray(info.dropped_deliveries) && info.dropped_deliveries.some((item) => item.delivered === false),
+        details: { dropped_deliveries: info.dropped_deliveries, closed_events: info.closed_events }
+      });
+      measurements.open_count = info.open_count;
+      measurements.closed_event_count = Array.isArray(info.closed_events) ? info.closed_events.length : null;
+      measurements.dropped_deliveries = info.dropped_deliveries;
+      const report = {
+        stage: 'reopened',
+        checks: checks,
+        measurements: measurements,
+        user_agent: navigator.userAgent,
+        session_info: info
+      };
+      lastSummary = report;
+      outputJson(report);
+      try {
+        await callRuby('bridge.js_report', { report: report }, 5000);
+        setStatus('Reopen probe complete. Full suite finished; result.json written.', 'ok');
+      } catch (error) {
+        setStatus('Reopen probe report failed: ' + error.message, 'fail');
+      }
+    }
+
+    async function runInitialSuite(sessionResponse) {
+      const checks = [];
+      const measurements = {
+        session_info: sessionResponse.data,
+        payload_roundtrips: [],
+        sequential: null,
+        inflight: null,
+        timeout: null,
+        delayed_timeout: null,
+        timer_progress: null,
+        blocking_progress: null,
+        duplicate_replay: null,
+        unicode: null
+      };
+
+      setStatus('Running payload round-trip tests...', 'running');
+      const sizes = [1024, 100 * 1024, 1024 * 1024, 10 * 1024 * 1024];
+      for (const size of sizes) {
+        const text = makeRepeatedChar('A', size);
+        const started = performance.now();
+        try {
+          const response = await callRuby('bridge.echo', { label: 'payload_' + size, echo: text }, 120000);
+          const elapsed = performance.now() - started;
+          const echoed = response && response.success && response.data ? response.data.echo : null;
+          const exact = echoed === text;
+          const entry = {
+            requested_chars: size,
+            request_json_bytes: new Blob([JSON.stringify({ echo: text })]).size,
+            response_chars: echoed ? echoed.length : null,
+            response_reported_bytes: response && response.data ? response.data.echo_bytes : null,
+            exact_match: exact,
+            elapsed_ms: elapsed,
+            success: !!(response && response.success),
+            error: response && response.error ? response.error : null
+          };
+          measurements.payload_roundtrips.push(entry);
+          checks.push({
+            name: 'payload round-trip ' + size + ' bytes',
+            passed: !!(response && response.success && exact),
+            details: entry
+          });
+        } catch (error) {
+          const entry = {
+            requested_chars: size,
+            elapsed_ms: performance.now() - started,
+            success: false,
+            error: error.message
+          };
+          measurements.payload_roundtrips.push(entry);
+          checks.push({ name: 'payload round-trip ' + size + ' bytes', passed: false, details: entry });
+        }
+        lastSummary = { checks: checks, measurements: measurements };
+        outputJson(lastSummary);
+      }
+
+      setStatus('Running Unicode round-trip test...', 'running');
+      const unicodeText = 'Привет мир / Привіт світ / Hello — "quotes" \\ backslash\nline2\t✓ 日本語 😀';
+      try {
+        const response = await callRuby('bridge.echo', { tag: 'unicode', echo: unicodeText }, 10000);
+        const echoed = response && response.success && response.data ? response.data.echo : null;
+        const exact = echoed === unicodeText;
+        measurements.unicode = {
+          exact_match: exact,
+          request_chars: unicodeText.length,
+          response_chars: echoed ? echoed.length : null,
+          checksum_crc32: response && response.data ? response.data.checksum_crc32 : null
+        };
+        checks.push({
+          name: 'Unicode RU/UK/EN/special character round-trip',
+          passed: !!(response && response.success && exact),
+          details: measurements.unicode
+        });
+      } catch (error) {
+        measurements.unicode = { exact_match: false, error: error.message };
+        checks.push({ name: 'Unicode RU/UK/EN/special character round-trip', passed: false, details: measurements.unicode });
+      }
+
+      setStatus('Running 100 sequential requests...', 'running');
+      let sequentialPassed = 0;
+      const sequentialErrors = [];
+      const sequentialStarted = performance.now();
+      const sequentialOrder = [];
+      for (let index = 0; index < 100; index += 1) {
+        try {
+          const response = await callRuby('bridge.echo', { index: index, echo: 'seq-' + index }, 5000);
+          sequentialOrder.push(index);
+          if (response && response.success && response.request_id && response.data && response.data.echo === 'seq-' + index && response.data.payload_index === index) {
+            sequentialPassed += 1;
+          } else {
+            sequentialErrors.push({ index: index, response: response });
+          }
+        } catch (error) {
+          sequentialErrors.push({ index: index, error: error.message });
+        }
+      }
+      measurements.sequential = {
+        total: 100,
+        passed: sequentialPassed,
+        elapsed_ms: performance.now() - sequentialStarted,
+        order: sequentialOrder,
+        errors: sequentialErrors
+      };
+      checks.push({
+        name: '100 sequential requests resolve with matching request_id and order',
+        passed: sequentialPassed === 100 && sequentialErrors.length === 0,
+        details: { passed: sequentialPassed, errors: sequentialErrors.slice(0, 5), elapsed_ms: measurements.sequential.elapsed_ms }
+      });
+
+      setStatus('Running 10 in-flight requests...', 'running');
+      const inflightStarted = performance.now();
+      const inflightTimers = [];
+      const inflightPromises = [];
+      for (let index = 0; index < 10; index += 1) {
+        const requestId = 'inflight-' + Date.now() + '-' + index;
+        const promise = callRuby(
+          'bridge.delayed_echo',
+          { delay_ms: 120 + (9 - index) * 40, echo: 'inflight-' + index, index: index },
+          10000,
+          requestId
+        ).then((response) => {
+          inflightTimers.push({ index: index, received_at: performance.now(), request_id: requestId });
+          return {
+            index: index,
+            request_id: requestId,
+            ok: !!(response && response.success && response.request_id === requestId &&
+              response.data && response.data.echo === 'inflight-' + index && response.data.payload_index === index),
+            response: response
+          };
+        }).catch((error) => ({ index: index, request_id: requestId, ok: false, error: error.message }));
+        inflightPromises.push(promise);
+      }
+      const inflightResults = await Promise.all(inflightPromises);
+      const inflightPassed = inflightResults.filter((item) => item.ok).length;
+      measurements.inflight = {
+        total: 10,
+        passed: inflightPassed,
+        elapsed_ms: performance.now() - inflightStarted,
+        results: inflightResults.map((item) => ({ index: item.index, request_id: item.request_id, ok: item.ok, error: item.error })),
+        arrival_order: inflightTimers.sort((a, b) => a.received_at - b.received_at).map((item) => item.index)
+      };
+      checks.push({
+        name: '10 in-flight requests all resolve with matching request_id',
+        passed: inflightPassed === 10,
+        details: { passed: inflightPassed, arrival_order: measurements.inflight.arrival_order }
+      });
+
+      setStatus('Running duplicate request_id replay probe...', 'running');
+      const duplicateId = 'replay-' + Date.now();
+      try {
+        const first = await callRuby('bridge.echo', { echo: 'replay-value', tag: 'duplicate' }, 5000, duplicateId);
+        const second = await callRuby('bridge.echo', { echo: 'replay-value', tag: 'duplicate' }, 5000, duplicateId);
+        const replayOk = !!(first && first.success && second && second.success &&
+          first.data && second.data && first.data.echo === second.data.echo &&
+          first.data.ruby_received_count === 1 && second.data.ruby_received_count === 1);
+        measurements.duplicate_replay = {
+          request_id: duplicateId,
+          first: first && first.data,
+          second: second && second.data,
+          replay_ok: replayOk
+        };
+        checks.push({ name: 'duplicate completed request_id returns saved response without re-execution', passed: replayOk, details: measurements.duplicate_replay });
+      } catch (error) {
+        measurements.duplicate_replay = { error: error.message };
+        checks.push({ name: 'duplicate completed request_id returns saved response without re-execution', passed: false, details: measurements.duplicate_replay });
+      }
+
+      setStatus('Running JS timeout probes...', 'running');
+      const hangId = 'hang-' + Date.now();
+      let hangTimedOut = false;
+      let hangError = null;
+      try {
+        await callRuby('bridge.hang', { request_id: hangId }, 400, hangId);
+      } catch (error) {
+        hangTimedOut = error.code === 'TIMEOUT';
+        hangError = error.message;
+      }
+      await sleep(300);
+      let hangReceived = null;
+      try {
+        const received = await callRuby('bridge.was_received', { request_id: hangId }, 3000);
+        hangReceived = received && received.data ? received.data.received : null;
+      } catch (error) {
+        hangReceived = 'query_error: ' + error.message;
+      }
+      measurements.timeout = {
+        request_id: hangId,
+        timed_out: hangTimedOut,
+        error: hangError,
+        ruby_received_request: hangReceived
+      };
+      checks.push({
+        name: 'JS timeout fires and Ruby confirms started request is not cancelled',
+        passed: hangTimedOut && hangReceived === true,
+        details: measurements.timeout
+      });
+
+      const delayedId = 'late-' + Date.now();
+      let delayedTimedOut = false;
+      try {
+        await callRuby('bridge.delayed_echo', { delay_ms: 1500, echo: 'late-value' }, 300, delayedId);
+      } catch (error) {
+        delayedTimedOut = error.code === 'TIMEOUT';
+      }
+      await sleep(1800);
+      const lateReceived = lateResponses.some((item) => item.response && item.response.request_id === delayedId);
+      measurements.delayed_timeout = {
+        request_id: delayedId,
+        js_timed_out: delayedTimedOut,
+        late_response_observed: lateReceived,
+        late_response_count: lateResponses.length
+      };
+      checks.push({
+        name: 'late Ruby response after JS timeout is observed safely without crashing',
+        passed: delayedTimedOut && lateReceived,
+        details: measurements.delayed_timeout
+      });
+
+      setStatus('Running timer progress probe (~2 s)...', 'running');
+      const timerEventStart = performance.now();
+      const timerEventsBefore = receivedEvents.length;
+      let timerResponse = null;
+      let timerError = null;
+      try {
+        timerResponse = await callRuby('bridge.timer_progress', { steps: 10, interval_ms: 200 }, 15000);
+      } catch (error) {
+        timerError = error.message;
+      }
+      const timerResponseAt = performance.now();
+      const timerRequestId = timerResponse ? timerResponse.request_id : null;
+      const timerEvents = receivedEvents.slice(timerEventsBefore).filter((item) => {
+        return item.name === 'operation.progress' && item.payload && item.payload.request_id === timerRequestId;
+      });
+      const timerTimes = timerEvents.map((item) => item.received_at);
+      const timerProgressSteps = timerEvents.map((item) => item.payload.step);
+      measurements.timer_progress = {
+        request_id: timerRequestId,
+        success: !!(timerResponse && timerResponse.success),
+        error: timerError,
+        event_count: timerEvents.length,
+        steps: timerProgressSteps,
+        total_round_trip_ms: timerResponseAt - timerEventStart,
+        first_event_delay_ms: timerTimes.length ? timerTimes[0] - timerEventStart : null,
+        last_event_delay_ms: timerTimes.length ? timerTimes[timerTimes.length - 1] - timerEventStart : null,
+        max_event_gap_ms: maxGap(timerTimes),
+        emitted_elapsed_ms: timerResponse && timerResponse.data ? timerResponse.data.emitted_elapsed_ms : null
+      };
+      checks.push({
+        name: 'timer-scheduled ~2 s operation delivers progress events without blocking',
+        passed: !!(timerResponse && timerResponse.success && timerEvents.length >= 10 && timerProgressSteps.length === 10),
+        details: measurements.timer_progress
+      });
+
+      setStatus('Running blocking callback progress probe (~2 s)...', 'running');
+      const blockingStart = performance.now();
+      const blockingEventsBefore = receivedEvents.length;
+      let blockingResponse = null;
+      let blockingError = null;
+      try {
+        blockingResponse = await callRuby('bridge.blocking_progress', { steps: 20, step_ms: 100 }, 20000);
+      } catch (error) {
+        blockingError = error.message;
+      }
+      const blockingResponseAt = performance.now();
+      const blockingRequestId = blockingResponse ? blockingResponse.request_id : null;
+      const blockingEvents = receivedEvents.slice(blockingEventsBefore).filter((item) => {
+        return item.name === 'operation.progress' && item.payload && item.payload.request_id === blockingRequestId;
+      });
+      const blockingTimes = blockingEvents.map((item) => item.received_at);
+      const blockingEventsBeforeResponse = blockingEvents.filter((item) => item.received_at < blockingResponseAt).length;
+      measurements.blocking_progress = {
+        request_id: blockingRequestId,
+        success: !!(blockingResponse && blockingResponse.success),
+        error: blockingError,
+        event_count: blockingEvents.length,
+        events_received_before_response: blockingEventsBeforeResponse,
+        total_round_trip_ms: blockingResponseAt - blockingStart,
+        first_event_delay_ms: blockingTimes.length ? blockingTimes[0] - blockingStart : null,
+        last_event_delay_ms: blockingTimes.length ? blockingTimes[blockingTimes.length - 1] - blockingStart : null,
+        max_event_gap_ms: maxGap(blockingTimes),
+        emitted_elapsed_ms: blockingResponse && blockingResponse.data ? blockingResponse.data.emitted_elapsed_ms : null
+      };
+      checks.push({
+        name: 'blocking Ruby callback progress delivery behavior is measured',
+        passed: !!(blockingResponse && blockingResponse.success && blockingEvents.length === 20),
+        details: measurements.blocking_progress
+      });
+
+      const initialReport = {
+        stage: 'initial',
+        checks: checks,
+        measurements: measurements,
+        user_agent: navigator.userAgent,
+        late_responses_count: lateResponses.length,
+        received_events_count: receivedEvents.length
+      };
+      lastSummary = initialReport;
+      outputJson(initialReport);
+      try {
+        await callRuby('bridge.js_report', { report: initialReport }, 10000);
+        setStatus('Initial suite complete. Requesting close/reopen lifecycle probe...', 'ok');
+        await callRuby('bridge.close_reopen', { reason: 'P-08 lifecycle probe' }, 5000);
+      } catch (error) {
+        setStatus('Failed to submit initial report: ' + error.message, 'fail');
+      }
+    }
+
+    async function runAll() {
+      setStatus('Querying Ruby bridge session...', 'running');
+      try {
+        if (typeof sketchup === 'undefined' || typeof sketchup.p08_request !== 'function') {
+          throw new Error('sketchup.p08_request callback is not available');
+        }
+        const session = await callRuby('bridge.session_info', {}, 5000);
+        if (session && session.success && session.data && session.data.open_count > 1) {
+          await runReopenedSession(session);
+          return;
+        }
+        await runInitialSuite(session);
+      } catch (error) {
+        setStatus('Bridge suite error: ' + error.message, 'fail');
+        outputJson({ error: error.message, stack: error.stack });
+      }
+    }
+
+    document.getElementById('rerun').addEventListener('click', () => {
+      runAll();
+    });
+
+    window.addEventListener('load', () => {
+      setTimeout(() => { runAll(); }, 400);
+    });
+  </script>
+</body>
+</html>

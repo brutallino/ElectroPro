@@ -1,0 +1,22 @@
+{
+  "ui": {
+    "title": "Прототип локалізації ElectroPro",
+    "greeting": "Вітаю, {name}!",
+    "project_devices": {
+      "one": "{count} пристрій",
+      "few": "{count} пристрої",
+      "many": "{count} пристроїв",
+      "other": "{count} пристрою"
+    },
+    "units": {
+      "mm": "{value} мм",
+      "area": "{value} м²"
+    },
+    "annotation": {
+      "plan_title": "Електрощит: {project_name}",
+      "wall_note": "Встановити на висоті {height} від підлоги"
+    },
+    "special": "Лапки: «...» \" ' & < > — Привіт / Привет / Hello",
+    "dev_only_error": "Демонстраційне повідомлення для перевірки fallback."
+  }
+}
