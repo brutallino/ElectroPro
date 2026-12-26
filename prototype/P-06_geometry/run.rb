@@ -78,17 +78,20 @@ module ElectroProPrototype
       definition = build_symbol_definition(model)
       root = model.entities.add_group
       root.name = 'P06_Root'
+      placement_errors = []
       placement_seconds, placements = BenchmarkHelpers.measure_seconds do
-        place_components(model, root, definition, surfaces)
+        place_components(model, root, definition, surfaces, placement_errors)
       end
       measurements[:placements] = {
         count: placements.length,
         seconds: placement_seconds,
         per_placement_ms: placements.empty? ? nil : (placement_seconds * 1000.0 / placements.length)
       }
+      observations[:placement_errors] = placement_errors
 
       TestHelpers.create_check(checks, '1000 placements have position error <= 0.01 mm') do
         max_error = placements.map { |item| item[:position_error_mm] }.max || 0.0
+        TestHelpers.assert(placement_errors.empty?, "placement errors: #{placement_errors.first(5).inspect}")
         TestHelpers.assert_equal(PLACEMENT_COUNT, placements.length, 'unexpected placement count')
         TestHelpers.assert(max_error <= TOLERANCE_MM, "placement position error #{max_error} mm exceeds tolerance")
         { max_error_mm: max_error, count: placements.length }
@@ -117,12 +120,13 @@ module ElectroProPrototype
 
       skp_path = File.join(run_dir, 'P-06_geometry_test.skp')
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(skp_path) }
-      measurements[:save] = {
-        seconds: save_seconds,
-        saved: saved,
-        file_bytes: BenchmarkHelpers.file_size_bytes(skp_path)
-      }
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      measurements[:save] = save_details
+      TestHelpers.create_check(checks, 'model saved to new test SKP') do
+        TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:non_empty], "model.save produced missing/empty SKP: #{save_details.inspect}")
+        { seconds: save_details[:seconds], bytes: save_details[:bytes] }
+      end
 
       data = {
         placement_count: PLACEMENT_COUNT,
@@ -138,6 +142,17 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-06_geometry', run_dir, checks, data)
       ResultHelpers.output("P-06 geometry results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:measurements] ||= measurements if defined?(measurements) && measurements.is_a?(Hash)
+      fatal_data[:observations] ||= observations if defined?(observations) && observations.is_a?(Hash)
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-06_geometry', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-06 geometry aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def build_test_surfaces(model)
@@ -173,12 +188,12 @@ module ElectroProPrototype
       [
         {
           name: 'floor', group: floor_group, face: floor_face, normal: floor_normal,
-          ray_origin: Geom::Point3d.new(5.m, 5.m, 10.m),
+          ray_origin: Geom::Point3d.new(5.m, 5.m, 1.m),
           ray_direction: Geom::Vector3d.new(0, 0, -1)
         },
         {
           name: 'wall', group: wall_group, face: wall_face, normal: wall_normal,
-          ray_origin: Geom::Point3d.new(5.m, 10.m, 2.m),
+          ray_origin: Geom::Point3d.new(5.m, 2.m, 2.m),
           ray_direction: Geom::Vector3d.new(0, -1, 0)
         },
         {
@@ -188,7 +203,7 @@ module ElectroProPrototype
         },
         {
           name: 'nested_wall', group: nested_group, face: nested_face, normal: wall_normal,
-          ray_origin: Geom::Point3d.new(5.m, 10.m, 2.m),
+          ray_origin: Geom::Point3d.new(5.m, 8.m, 2.m),
           ray_direction: Geom::Vector3d.new(0, -1, 0)
         }
       ]
@@ -210,52 +225,70 @@ module ElectroProPrototype
       definition
     end
 
-    def place_components(_model, root, definition, surfaces)
+    def place_components(_model, root, definition, surfaces, errors = [])
       surfaces_for_placement = surfaces.reject { |item| item[:name] == 'nested_wall' }
-      Array.new(PLACEMENT_COUNT) do |index|
-        surface = surfaces_for_placement[index % surfaces_for_placement.length]
-        hit = raytest_for_surface(surface, index)
-        TestHelpers.assert(hit && hit[0], "raycast missed during placement #{index}")
-        hit_point = hit[0]
-        normal = surface[:normal].normalize
-        offset_mm = (index % 5) * 10.0
-        expected_position = hit_point + normal * offset_mm.mm
-        transform = Geom::Transformation.axes(
-          expected_position,
-          *basis_axes(normal)
-        )
-        instance = root.entities.add_instance(definition, transform)
-        instance.set_attribute(DICT_NAME, 'placement_index', index)
-        instance.set_attribute(DICT_NAME, 'surface', surface[:name])
-        actual_origin = instance.transformation.origin
-        position_error = distance_mm(expected_position, actual_origin)
-        local_z_dot = instance.transformation.zaxis.normalize.dot(normal)
-        {
-          index: index,
-          surface: surface[:name],
-          expected_mm: point_to_mm(expected_position),
-          actual_mm: point_to_mm(actual_origin),
-          position_error_mm: position_error,
-          normal_dot: local_z_dot
-        }
+      placements = []
+      index = 0
+      while index < PLACEMENT_COUNT && errors.length < 5
+        begin
+          surface = surfaces_for_placement[index % surfaces_for_placement.length]
+          hit = raytest_for_surface(surface, index)
+          TestHelpers.assert(hit && hit[0], "raycast missed during placement #{index} on #{surface[:name]}")
+          hit_point = hit[0]
+          normal = surface[:normal].normalize
+          offset_mm = (index % 5) * 10.0
+          expected_position = hit_point + normal * offset_mm.mm
+          transform = Geom::Transformation.axes(
+            expected_position,
+            *basis_axes(normal)
+          )
+          instance = root.entities.add_instance(definition, transform)
+          instance.set_attribute(DICT_NAME, 'placement_index', index)
+          instance.set_attribute(DICT_NAME, 'surface', surface[:name])
+          actual_origin = instance.transformation.origin
+          position_error = distance_mm(expected_position, actual_origin)
+          local_z_dot = instance.transformation.zaxis.normalize.dot(normal)
+          placements << {
+            index: index,
+            surface: surface[:name],
+            expected_mm: point_to_mm(expected_position),
+            actual_mm: point_to_mm(actual_origin),
+            position_error_mm: position_error,
+            normal_dot: local_z_dot
+          }
+        rescue StandardError => e
+          errors << { index: index, error: "#{e.class}: #{e.message}", backtrace: (e.backtrace || []).first(4) }
+        end
+        index += 1
       end
+      placements
     end
 
     def raytest_for_surface(surface, index)
-      point = surface[:ray_origin].clone
+      origin = surface[:ray_origin]
+      point = Geom::Point3d.new(origin.x, origin.y, origin.z)
       # Spread rays across the face area while keeping them inside the test geometry.
       case surface[:name]
-      when 'floor', 'ceiling'
-        point.x = (1.m + (index % 90) * 0.1.m)
-        point.y = (1.m + ((index / 90) % 90) * 0.1.m)
+      when 'floor'
+        point.x = (1.m + (index % 80) * 0.1.m)
+        point.y = (1.m + ((index / 80) % 80) * 0.1.m)
+        point.z = 1.m
+      when 'ceiling'
+        point.x = (1.m + (index % 80) * 0.1.m)
+        point.y = (1.m + ((index / 80) % 80) * 0.1.m)
+        point.z = 1.m
       when 'wall'
-        point.x = (1.m + (index % 90) * 0.1.m)
-        point.z = (0.5.m + ((index / 90) % 40) * 0.05.m)
+        point.x = (1.m + (index % 80) * 0.1.m)
+        point.y = 2.m
+        point.z = (0.5.m + ((index / 80) % 40) * 0.05.m)
+      when 'nested_wall'
+        point.x = (1.m + (index % 80) * 0.1.m)
+        point.y = 8.m
+        point.z = (0.5.m + ((index / 80) % 40) * 0.05.m)
       else
-        point.x = (1.m + (index % 90) * 0.1.m)
-        point.z = (0.5.m + ((index / 90) % 40) * 0.05.m)
+        point.x = (1.m + (index % 80) * 0.1.m)
+        point.z = (0.5.m + ((index / 80) % 40) * 0.05.m)
       end
-      surface[:group] # keep reference clear for reader; actual ray uses surface direction only
       TestHelpers.assert_sketchup!
       Sketchup.active_model.raytest([point, surface[:ray_direction]])
     end

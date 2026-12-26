@@ -35,6 +35,11 @@ module ElectroProPrototype
 
       datasets.each_with_index do |dataset, dataset_index|
         model = Sketchup.active_model
+        if model.nil?
+          Sketchup.file_new if Sketchup.respond_to?(:file_new)
+          model = Sketchup.active_model
+        end
+        TestHelpers.assert(model, 'No active SketchUp model available for P-10 dataset')
         reset_working_model!(model) unless dataset_index.zero?
         result = run_dataset(model, dataset, run_dir, checks)
         dataset_results << result
@@ -62,6 +67,16 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-10_performance', run_dir, checks, data)
       ResultHelpers.output("P-10 performance results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:dataset_results] ||= defined?(dataset_results) ? dataset_results : []
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-10_performance', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-10 performance aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def run_dataset(model, dataset, run_dir, checks)
@@ -147,6 +162,22 @@ module ElectroProPrototype
       measurement[:variation_percent] = compute_variations(measurement[:repeats])
       measurement[:process_usage] = BenchmarkHelpers.process_usage
       measurement
+    rescue StandardError => e
+      message = "#{e.class}: #{e.message}"
+      measurement ||= { dataset: dataset[:id] }
+      measurement[:fatal_error] = {
+        class: e.class.name,
+        message: e.message,
+        backtrace: (e.backtrace || []).first(12)
+      }
+      checks << {
+        name: "P10 #{dataset[:id]}: dataset aborted",
+        passed: false,
+        started_at: Time.now.utc.iso8601,
+        error: message,
+        backtrace: (e.backtrace || []).first(8)
+      }
+      measurement
     end
 
     def run_repeat(model, dataset, run_dir, repeat_index, records, total_records, expected_hash, device_uuids, segment_uuids, checks)
@@ -157,19 +188,18 @@ module ElectroProPrototype
 
       skp_path = File.join(run_dir, "#{id}_r#{repeat_index + 1}.skp")
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(skp_path) }
-      repeat[:save] = {
-        seconds: save_seconds,
-        saved: saved,
-        bytes: BenchmarkHelpers.file_size_bytes(skp_path)
-      }
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      repeat[:save] = save_details
       TestHelpers.create_check(checks, "P10 #{id} repeat #{repeat_index + 1}: SKP save") do
-        TestHelpers.assert(saved != false && File.file?(skp_path), 'SKP save failed')
+        TestHelpers.assert(save_details[:saved], "SKP save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:non_empty], "SKP save produced missing/empty file: #{save_details.inspect}")
         repeat[:save]
       end
 
-      open_seconds, reopened = BenchmarkHelpers.measure_seconds { TestHelpers.reopen_model(skp_path) }
-      repeat[:open] = { seconds: open_seconds }
+      open_seconds, reopened = BenchmarkHelpers.measure_seconds do
+        TestHelpers.reopen_model(skp_path, close_model: model)
+      end
+      repeat[:open] = { seconds: open_seconds, diagnostics: TestHelpers.last_reopen_info }
       model = reopened
       root = find_root(model)
       TestHelpers.assert(root, 'ElectroPro_Root missing after reopen')

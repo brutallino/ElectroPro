@@ -91,8 +91,10 @@ module ElectroProPrototype
       observations[:observer_availability] = {
         model_observer_class: defined?(Sketchup::ModelObserver) ? true : false,
         entities_observer_class: defined?(Sketchup::EntitiesObserver) ? true : false,
-        model_observer_callbacks: available_callbacks(Sketchup::ModelObserver),
-        entities_observer_callbacks: available_callbacks(Sketchup::EntitiesObserver)
+        model_observer_raw_instance_methods: raw_callbacks(Sketchup::ModelObserver),
+        entities_observer_raw_instance_methods: raw_callbacks(Sketchup::EntitiesObserver),
+        duck_typed_callbacks_implemented: OBSERVER_CALLBACK_NAMES,
+        note: 'SketchUp observer classes are abstract; callbacks are dispatched by duck typing and were implemented on GeometryObserver.'
       }
       observations[:observer_registration] = {
         model: register_observer(model, observer_model),
@@ -102,7 +104,7 @@ module ElectroProPrototype
       TestHelpers.create_check(checks, 'marked versioned root and required subgroups exist') do
         marker = root.get_attribute(DICT_NAME, 'marker')
         version = root.get_attribute(DICT_NAME, 'root_version')
-        missing = SUBGROUP_NAMES.reject { |name| sub_groups[name].nil? }
+        missing = SUBGROUP_NAMES.select { |name| sub_groups[name].nil? }
         TestHelpers.assert_equal(ROOT_MARKER, marker, 'root marker mismatch')
         TestHelpers.assert_equal(ROOT_VERSION, version, 'root version mismatch')
         TestHelpers.assert(missing.empty?, "Missing root subgroups: #{missing.join(', ')}")
@@ -191,12 +193,14 @@ module ElectroProPrototype
         end
         model.commit_operation
         states[:after_delete] = delete_targets.map { |item| entity_present_by_uuid?(root, item[:entity_uuid]) }
-        undo_action = TestHelpers.trigger_action('editUndo:')
+        undo_action = TestHelpers.undo
         states[:after_undo] = delete_targets.map { |item| entity_present_by_uuid?(root, item[:entity_uuid]) }
-        redo_action = TestHelpers.trigger_action('editRedo:')
+        redo_action = TestHelpers.redo
         states[:after_redo] = delete_targets.map { |item| entity_present_by_uuid?(root, item[:entity_uuid]) }
         TestHelpers.assert(states[:after_delete].none?, 'deleted entities still present')
+        TestHelpers.assert(undo_action[:ok], "Undo call failed: #{undo_action.inspect}")
         TestHelpers.assert(states[:after_undo].all?, 'Undo did not restore all deleted entities')
+        TestHelpers.assert(redo_action[:ok], "Redo call failed: #{redo_action.inspect}")
         TestHelpers.assert(states[:after_redo].none?, 'Redo did not re-delete entities')
         {
           undo_action: undo_action,
@@ -306,12 +310,13 @@ module ElectroProPrototype
 
       skp_path = File.join(run_dir, 'P-07_geometry_rebuild_test.skp')
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(skp_path) }
-      measurements[:save] = {
-        seconds: save_seconds,
-        saved: saved,
-        bytes: BenchmarkHelpers.file_size_bytes(skp_path)
-      }
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      measurements[:save] = save_details
+      TestHelpers.create_check(checks, 'model saved to new test SKP') do
+        TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:non_empty], "model.save produced missing/empty SKP: #{save_details.inspect}")
+        { seconds: save_details[:seconds], bytes: save_details[:bytes] }
+      end
 
       data = {
         route_segment_count: ROUTE_SEGMENT_COUNT,
@@ -328,6 +333,17 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-07_geometry_rebuild', run_dir, checks, data)
       ResultHelpers.output("P-07 geometry rebuild results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:measurements] ||= measurements if defined?(measurements) && measurements.is_a?(Hash)
+      fatal_data[:observations] ||= observations if defined?(observations) && observations.is_a?(Hash)
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-07_geometry_rebuild', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-07 geometry rebuild aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def create_root(model)
@@ -461,8 +477,10 @@ module ElectroProPrototype
       events
     end
 
-    def available_callbacks(klass)
-      OBSERVER_CALLBACK_NAMES & klass.instance_methods.map(&:to_sym)
+    def raw_callbacks(klass)
+      return [] unless defined?(klass)
+
+      klass.instance_methods.map(&:to_sym)
     rescue StandardError
       []
     end

@@ -68,7 +68,8 @@ module ElectroProPrototype
         duplicates = uuid_map.select { |_uuid, count| count > 1 }
         definition_uuids = definitions.count do |definition|
           dict = definition.attribute_dictionary(DICT_NAME)
-          dict && (dict.key?('entity_uuid') || dict.key?('project_uuid'))
+          keys = dict.respond_to?(:keys) ? dict.keys.map(&:to_s) : []
+          dict && (keys.include?('entity_uuid') || keys.include?('project_uuid'))
         end
         TestHelpers.assert_equal(0, missing, 'instances missing UUID')
         TestHelpers.assert(duplicates.empty?, "duplicate instance UUIDs: #{duplicates.keys.first(3).inspect}")
@@ -107,15 +108,18 @@ module ElectroProPrototype
 
       save_path = File.join(run_dir, 'P-09_catalog_components.skp')
       TestHelpers.assert_safe_output_path!(save_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(save_path) }
-      measurements[:initial_save] = { seconds: save_seconds, saved: saved, bytes: BenchmarkHelpers.file_size_bytes(save_path) }
+      save_details = TestHelpers.save_model_file(model, save_path)
+      measurements[:initial_save] = save_details
       TestHelpers.create_check(checks, 'model saved to new SKP file') do
-        TestHelpers.assert(saved != false && File.file?(save_path), 'save did not create SKP file')
+        TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:non_empty], "model.save produced missing/empty SKP: #{save_details.inspect}")
         measurements[:initial_save]
       end
 
-      open_seconds, reopened_model = BenchmarkHelpers.measure_seconds { TestHelpers.reopen_model(save_path) }
-      measurements[:initial_open] = { seconds: open_seconds }
+      open_seconds, reopened_model = BenchmarkHelpers.measure_seconds do
+        TestHelpers.reopen_model(save_path, close_model: model)
+      end
+      measurements[:initial_open] = { seconds: open_seconds, diagnostics: TestHelpers.last_reopen_info }
       model = reopened_model
       root = find_root(model)
       devices = find_subgroup(root, 'Devices') if root
@@ -250,9 +254,24 @@ module ElectroProPrototype
         save_as_path = File.join(run_dir, 'P-09_catalog_components_save_as.skp')
         TestHelpers.assert_safe_output_path!(save_as_path, run_dir)
         guid_before = model.respond_to?(:guid) ? model.guid : nil
-        save_as_seconds, save_as_result = BenchmarkHelpers.measure_seconds { model.save(save_as_path) }
-        guid_after = model.respond_to?(:guid) ? model.guid : nil
-        reopened = TestHelpers.reopen_model(save_as_path)
+        save_as_details = TestHelpers.save_model_file(model, save_as_path)
+        model_after_save_as = Sketchup.active_model
+        guid_after = model_after_save_as.respond_to?(:guid) ? model_after_save_as.guid : nil
+        measurements[:save_as] = {
+          seconds: save_as_details[:seconds],
+          save_result: save_as_details[:result],
+          saved: save_as_details[:saved],
+          non_empty: save_as_details[:non_empty],
+          bytes: save_as_details[:bytes],
+          guid_before: guid_before,
+          guid_after: guid_after,
+          model_path_after_save: model_after_save_as ? model_after_save_as.path : nil,
+          save_details: save_as_details
+        }
+        TestHelpers.assert(save_as_details[:saved], "Save As failed: #{save_as_details.inspect}")
+        TestHelpers.assert(save_as_details[:non_empty], "Save As produced missing/empty SKP: #{save_as_details.inspect}")
+        reopened = TestHelpers.reopen_model(save_as_path, close_model: model_after_save_as)
+        measurements[:save_as][:reopen_diagnostics] = TestHelpers.last_reopen_info
         root_as = find_root(reopened)
         TestHelpers.assert(root_as, 'root missing after Save As reopen')
         instances = collect_component_instances(root_as)
@@ -261,16 +280,11 @@ module ElectroProPrototype
         TestHelpers.assert_equal(INSTANCE_COUNT, instances.length, 'instance count changed after Save As')
         TestHelpers.assert_equal(INSTANCE_COUNT, uuids.uniq.length, 'UUID uniqueness lost after Save As')
         TestHelpers.assert(nested[:mismatches].empty?, 'nested transforms mismatch after Save As')
-        measurements[:save_as] = {
-          seconds: save_as_seconds,
-          save_result: save_as_result,
-          bytes: BenchmarkHelpers.file_size_bytes(save_as_path),
-          guid_before: guid_before,
-          guid_after: guid_after,
+        measurements[:save_as].merge!(
           instance_count: instances.length,
           unique_uuids: uuids.uniq.length,
           max_nested_error_mm: nested[:max_error_mm]
-        }
+        )
         observations[:nested_after_save_as] = nested
         measurements[:save_as]
       end
@@ -313,6 +327,17 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-09_components', run_dir, checks, data)
       ResultHelpers.output("P-09 components results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:measurements] ||= measurements if defined?(measurements) && measurements.is_a?(Hash)
+      fatal_data[:observations] ||= observations if defined?(observations) && observations.is_a?(Hash)
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-09_components', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-09 components aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def build_definitions(model)

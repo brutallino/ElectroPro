@@ -54,10 +54,17 @@ module ElectroProPrototype
       observations = {}
 
       revision_dict = model.attribute_dictionary(DICT_NAME, true)
-      unless revision_dict.respond_to?(:key?) && revision_dict.key?('revision')
+      unless revision_dict.respond_to?(:keys) && revision_dict.keys.include?('revision')
         revision_dict['revision'] = 0
       end
 
+      observations[:observer_callbacks_introspection] = {
+        model_observer_defined: defined?(Sketchup::ModelObserver) ? true : false,
+        entities_observer_defined: defined?(Sketchup::EntitiesObserver) ? true : false,
+        model_instance_methods: defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver.instance_methods.map(&:to_sym) : [],
+        entities_instance_methods: defined?(Sketchup::EntitiesObserver) ? Sketchup::EntitiesObserver.instance_methods.map(&:to_sym) : [],
+        note: 'SketchUp observer classes dispatch callbacks by duck typing; abstract classes expose no concrete instance_methods to introspect.'
+      }
       observations[:available_model_observer_callbacks] = callback_names(Sketchup::ModelObserver, %i[
         onTransactionStart onTransactionCommit onTransactionAbort onTransactionUndo onTransactionRedo
       ])
@@ -68,9 +75,7 @@ module ElectroProPrototype
       entities_observer = build_observer('entities', Sketchup::EntitiesObserver, observations[:available_entities_observer_callbacks])
       observations[:observer_registration] = {
         model: register_observer(model, model_observer),
-        entities: register_observer(model.entities, entities_observer),
-        model_error: model_observer.respond_to?(:[]) ? model_observer[:registration_error] : nil,
-        entities_error: entities_observer.respond_to?(:[]) ? entities_observer[:registration_error] : nil
+        entities: register_observer(model.entities, entities_observer)
       }
 
       TestHelpers.create_check(checks, 'abort_operation leaves no partial geometry or attributes') do
@@ -94,8 +99,16 @@ module ElectroProPrototype
       end
 
       TestHelpers.create_check(checks, 'commit, Undo, revision bump and Redo scenario') do
-        observations[:undo_redo_scenario] = run_mandatory_scenario(model)
-        observations[:undo_redo_scenario]
+        scenario = run_mandatory_scenario(model)
+        observations[:undo_redo_scenario] = scenario
+        TestHelpers.assert(scenario[:undo_action][:ok], "Undo call failed: #{scenario[:undo_action].inspect}")
+        TestHelpers.assert(!scenario[:after_undo][:group_present], 'Undo did not remove committed group geometry')
+        TestHelpers.assert(
+          scenario[:after_undo][:group_present] == (scenario[:after_undo][:uuid_attr] != nil),
+          'Undo left inconsistent geometry/attribute state'
+        )
+        TestHelpers.assert_equal(2, scenario[:after_bump][:revision_attr], 'revision bump after Undo was not applied')
+        scenario
       end
 
       TestHelpers.create_check(checks, 'nested start_operation behavior is recorded') do
@@ -104,12 +117,18 @@ module ElectroProPrototype
       end
 
       TestHelpers.create_check(checks, 'Undo/Redo consistency on clean operation pair') do
-        observations[:clean_undo_redo] = clean_undo_redo_scenario(model)
-        observations[:clean_undo_redo]
+        scenario = clean_undo_redo_scenario(model)
+        observations[:clean_undo_redo] = scenario
+        TestHelpers.assert_equal(false, scenario[:after_undo][:group_present], 'Undo did not remove clean operation group')
+        TestHelpers.assert(scenario[:after_redo][:group_present], 'Redo did not restore clean operation group')
+        TestHelpers.assert_equal(scenario[:after_commit][:uuid_attr], scenario[:after_redo][:uuid_attr], 'Redo did not restore UUID')
+        TestHelpers.assert_equal(scenario[:after_commit][:revision_attr], scenario[:after_redo][:revision_attr], 'Redo did not restore revision attribute')
+        scenario
       end
 
       TestHelpers.create_check(checks, '100 create/undo/redo cycles') do
         observations[:cycles] = cycle_scenario(model)
+        TestHelpers.assert_equal(0, observations[:cycles][:failures_count], "Undo/Redo cycle failures: #{observations[:cycles][:first_failures].inspect}")
         observations[:cycles]
       end
 
@@ -118,7 +137,18 @@ module ElectroProPrototype
           model: model_observer ? model_observer.events : nil,
           entities: entities_observer ? entities_observer.events : nil
         }
-        observations[:observer_events]
+        model_events = Array(observations[:observer_events][:model])
+        entities_events = Array(observations[:observer_events][:entities])
+        callbacks = (model_events + entities_events).map { |event| event[:callback] }.uniq
+        TestHelpers.assert(!model_events.empty?, 'ModelObserver received no callbacks')
+        transaction_callbacks = callbacks & %i[onTransactionStart onTransactionCommit onTransactionAbort onTransactionUndo onTransactionRedo]
+        TestHelpers.assert(!transaction_callbacks.empty?, "No transaction observer callbacks captured: #{callbacks.inspect}")
+        {
+          model_event_count: model_events.length,
+          entities_event_count: entities_events.length,
+          callbacks: callbacks,
+          transaction_callbacks: transaction_callbacks
+        }
       end
 
       data = {
@@ -139,13 +169,24 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-03_operations', run_dir, checks, data)
       ResultHelpers.output("P-03 operations results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:observations] ||= defined?(observations) ? observations : {}
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-03_operations', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-03 operations aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def callback_names(klass, candidates)
       return [] unless defined?(klass)
 
-      available = klass.instance_methods.map(&:to_sym)
-      candidates & available
+      # SketchUp observer base classes are abstract and expose no concrete instance_methods.
+      # Callbacks are dispatched by duck typing, so all candidate methods are implemented on the probe.
+      candidates
     end
 
     def build_observer(label, klass, callbacks)
@@ -193,11 +234,11 @@ module ElectroProPrototype
     end
 
     def trigger_undo
-      TestHelpers.trigger_action('editUndo:')
+      TestHelpers.undo
     end
 
     def trigger_redo
-      TestHelpers.trigger_action('editRedo:')
+      TestHelpers.redo
     end
 
     def run_mandatory_scenario(model)

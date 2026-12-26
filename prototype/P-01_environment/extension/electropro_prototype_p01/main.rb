@@ -71,7 +71,13 @@ module ElectroProPrototypeP01
       dialog.add_action_callback(REPORT_CALLBACK) do |_action_context, payload_json|
         @last_report = parse_payload(payload_json)
         puts("[ElectroPro P-01] JS report: #{JSON.generate(@last_report)}")
-        dispatch_to_js(dialog, 'p01_report_acked', received: true)
+        dispatch_to_js(
+          dialog,
+          'p01_report_acked',
+          api_version: '1.0',
+          request_id: @last_report['request_id'],
+          received: true
+        )
       end
     end
 

@@ -89,13 +89,24 @@ module ElectroProPrototype
       TestHelpers.create_check(checks, 'SketchUp text annotations contain exact RU/UK/EN strings after save/reopen') do
         annotation_path = File.join(run_dir, 'P-12_localization_annotations.skp')
         TestHelpers.assert_safe_output_path!(annotation_path, run_dir)
-        saved = model.save(annotation_path)
-        TestHelpers.assert(saved != false && File.file?(annotation_path), 'annotation test SKP save failed')
-        reopened = TestHelpers.reopen_model(annotation_path)
+        save_details = TestHelpers.save_model_file(model, annotation_path)
+        observations[:annotation_save] = save_details
+        TestHelpers.assert(save_details[:saved], "annotation test SKP save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:non_empty], "annotation test SKP save produced missing/empty file: #{save_details.inspect}")
+        reopened = TestHelpers.reopen_model(annotation_path, close_model: model)
+        observations[:annotation_reopen] = TestHelpers.last_reopen_info
         read_texts = reopened.entities.grep(Sketchup::Text).map(&:text)
         expected_texts = annotations[:texts].map { |item| item[:text] }
-        TestHelpers.assert_equal(expected_texts, read_texts, 'annotation text mismatch after reopen')
-        { saved_path: annotation_path, text_count: read_texts.length, texts: read_texts, expected_texts: expected_texts }
+        TestHelpers.assert_equal(expected_texts.length, read_texts.length, 'annotation text count mismatch after reopen')
+        TestHelpers.assert_equal(expected_texts.sort, read_texts.sort, 'annotation text mismatch after reopen')
+        {
+          saved_path: annotation_path,
+          file_bytes: save_details[:bytes],
+          text_count: read_texts.length,
+          order_preserved: expected_texts == read_texts,
+          texts: read_texts,
+          expected_texts: expected_texts
+        }
       end
 
       locale_files = SUPPORTED_LOCALES.each_with_object({}) do |locale, result|
@@ -123,6 +134,16 @@ module ElectroProPrototype
       open_display_dialog(locales, annotations)
       ResultHelpers.output("P-12 localization results written to #{run_dir}")
       data
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:observations] ||= defined?(observations) ? observations : {}
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-12_localization', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-12 localization aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def load_locales

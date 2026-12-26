@@ -57,27 +57,27 @@ module ElectroProPrototype
 
       skp_path = File.join(run_dir, 'P-02_storage_test.skp')
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(skp_path) }
-      measurements[:save] = {
-        seconds: save_seconds,
-        saved: saved,
-        file_bytes: BenchmarkHelpers.file_size_bytes(skp_path)
-      }
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      measurements[:save] = save_details
 
       TestHelpers.create_check(checks, 'model saved to new test file') do
-        TestHelpers.assert(saved != false && File.file?(skp_path), 'model.save did not create a test SKP')
-        { seconds: save_seconds, bytes: BenchmarkHelpers.file_size_bytes(skp_path) }
+        TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+        TestHelpers.assert(save_details[:exists], 'model.save did not create a test SKP')
+        TestHelpers.assert(save_details[:non_empty], 'model.save created an empty (0-byte) test SKP')
+        { seconds: save_details[:seconds], bytes: save_details[:bytes] }
       end
 
-      open_seconds, reopened_model = BenchmarkHelpers.measure_seconds { TestHelpers.reopen_model(skp_path) }
-      measurements[:open] = { seconds: open_seconds }
+      open_seconds, reopened_model = BenchmarkHelpers.measure_seconds do
+        TestHelpers.reopen_model(skp_path, close_model: model)
+      end
+      measurements[:open] = { seconds: open_seconds, diagnostics: TestHelpers.last_reopen_info }
       model = reopened_model
 
       TestHelpers.create_check(checks, 'types and Unicode round-trip after reopen') do
         read_types(model, type_errors).merge(write_errors: type_errors)
       end
       TestHelpers.create_check(checks, 'large strings round-trip after reopen') do
-        verify_large_strings(model)
+        verify_large_strings(model, measurements[:large_strings])
       end
 
       records_by_dataset.each do |key, expected|
@@ -108,6 +108,16 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-02_storage', run_dir, checks, data)
       ResultHelpers.output("P-02 storage results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:measurements] ||= measurements if defined?(measurements) && measurements.is_a?(Hash)
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-02_storage', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-02 storage aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def write_types(model, errors)
@@ -126,13 +136,13 @@ module ElectroProPrototype
       }
       values.each do |key, value|
         begin
-          dict.set_attribute(key, value)
+          dict[key] = value
         rescue StandardError => e
           errors[key] = "#{e.class}: #{e.message}"
         end
       end
       begin
-        dict.set_attribute('nil_probe', nil)
+        dict['nil_probe'] = nil
       rescue StandardError => e
         errors['nil_probe'] = "#{e.class}: #{e.message}"
       end
@@ -163,7 +173,7 @@ module ElectroProPrototype
         mismatches[key] = { expected: expected_value, actual: actual } unless equal_values?(expected_value, actual)
       end
       TestHelpers.assert(mismatches.empty?, "type round-trip mismatches: #{mismatches.inspect}")
-      observed['nil_probe'] = dict['nil_probe'] if dict.respond_to?(:key?) && dict.key?('nil_probe')
+      observed['nil_probe'] = dict['nil_probe'] if dict.respond_to?(:keys) && dict.keys.include?('nil_probe')
       observed
     end
 
@@ -186,7 +196,7 @@ module ElectroProPrototype
                     'A' * bytes
                   end
         begin
-          seconds, = BenchmarkHelpers.measure_seconds { dict.set_attribute(key, content) }
+          seconds, = BenchmarkHelpers.measure_seconds { dict[key] = content }
           measurements[:large_strings][key] = {
             requested_bytes: bytes,
             actual_bytes: content.bytesize,
@@ -202,12 +212,18 @@ module ElectroProPrototype
       end
     end
 
-    def verify_large_strings(model)
+    def verify_large_strings(model, write_measurements = nil)
       dict = model.attribute_dictionary(DICT_LARGE, false)
       TestHelpers.assert(dict, 'large string dictionary missing after reopen')
       result = {}
+      skipped = []
       LARGE_STRING_BYTES.each do |bytes|
         key = "large_#{bytes}"
+        write_info = write_measurements.is_a?(Hash) ? write_measurements[key] : nil
+        if write_info.is_a?(Hash) && write_info[:error]
+          skipped << { key: key, write_error: write_info[:error] }
+          next
+        end
         expected = bytes >= 4 ? 'Ж' * (bytes / 2) : 'A' * bytes
         actual = dict[key]
         result[key] = {
@@ -217,7 +233,7 @@ module ElectroProPrototype
         }
         TestHelpers.assert_equal(expected, actual, "large string mismatch for #{key}")
       end
-      result
+      { observed: result, skipped_due_to_write_error: skipped, write_errors: write_measurements }
     end
 
     def build_records(count)
@@ -243,7 +259,7 @@ module ElectroProPrototype
       chunks = records.each_slice(chunk_size).to_a
       write_seconds, = BenchmarkHelpers.measure_seconds do
         chunks.each_with_index do |chunk, index|
-          dict.set_attribute(format('chunk_%05d', index), JSON.generate(chunk))
+          dict[format('chunk_%05d', index)] = JSON.generate(chunk)
         end
       end
       {

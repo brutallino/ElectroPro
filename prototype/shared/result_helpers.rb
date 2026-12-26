@@ -101,6 +101,25 @@ module ElectroProPrototype
       path
     end
 
+    def record_fatal_error(checks, data, error, stage: nil)
+      info = {
+        class: error.class.name,
+        message: error.message,
+        backtrace: (error.backtrace || []).first(12),
+        stage: stage,
+        at_utc: Time.now.utc.iso8601
+      }
+      checks << {
+        name: 'fatal prototype error',
+        passed: false,
+        started_at: Time.now.utc.iso8601,
+        error: "#{info[:class]}: #{info[:message]}",
+        backtrace: info[:backtrace]
+      }
+      data[:fatal_error] = info if data.is_a?(Hash)
+      info
+    end
+
     def write_run_result(prototype_id, run_dir, checks, extra = {})
       summary = {
         environment: collect_environment(prototype_id: prototype_id),

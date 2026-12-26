@@ -34,7 +34,10 @@ module ElectroProPrototype
       FileUtils.mkdir_p(test_dir)
       skp_path = File.join(test_dir, 'Test_Project.skp')
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      model.save(skp_path)
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      observations[:save_details] = save_details
+      TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+      TestHelpers.assert(save_details[:non_empty], "model.save produced missing/empty SKP: #{save_details.inspect}")
       model = Sketchup.active_model
       sidecar_root = sidecar_root_for(model)
       observations[:saved_model_path] = model.path
@@ -85,12 +88,17 @@ module ElectroProPrototype
         state[:sync_state] = 'SYNC_ERROR'
         state[:history] << 'SYNC_ERROR'
         current_manifest = File.binread(File.join(sidecar_root, 'manifest.json'))
+        orphan_path = File.join(sidecar_root, 'data', 'records_r2.json')
         TestHelpers.assert_equal(old_manifest, current_manifest, 'failed export modified old manifest')
         TestHelpers.assert(!failed_snapshot[:ok], 'failure injection must fail')
         TestHelpers.assert_equal(first_snapshot[:content_hash], current_manifest ? JSON.parse(current_manifest)['content_hash'] : nil, 'old snapshot hash changed')
+        TestHelpers.assert(!File.exist?(orphan_path), "failed export left orphan data file: #{orphan_path}")
+        TestHelpers.assert(failed_snapshot[:cleanup] && failed_snapshot[:cleanup][:removed], "failed export did not record cleanup: #{failed_snapshot[:cleanup].inspect}")
         {
           failed_result: failed_snapshot,
           old_manifest_unchanged: true,
+          orphan_path: orphan_path,
+          orphan_removed: !File.exist?(orphan_path),
           sync_state: state[:sync_state]
         }
       end
@@ -130,17 +138,41 @@ module ElectroProPrototype
         { path: path, write_result: write_result, parsed: parsed_value }
       end
 
-      TestHelpers.create_check(checks, 'permission error behavior is recorded') do
-        locked_dir = File.join(run_dir, 'readonly_probe')
+      TestHelpers.create_check(checks, 'permission error behavior is observed and recorded (platform-dependent)') do
+        probe_path = File.join(run_dir, 'readonly_file_probe.json')
+        FileUtils.mkdir_p(File.dirname(probe_path))
+        File.write(probe_path, "{\"old\":true}\n", encoding: 'UTF-8')
+        File.chmod(0o444, probe_path)
+        direct_error = nil
         begin
-          FileUtils.mkdir_p(locked_dir)
-          File.chmod(0o555, locked_dir)
-          result = atomic_write(File.join(locked_dir, 'blocked.json'), "{\"blocked\":true}\n")
-          { result: result, platform: RUBY_PLATFORM }
-        ensure
-          if locked_dir && Dir.exist?(locked_dir)
-            File.chmod(0o755, locked_dir) rescue nil
-          end
+          File.open(probe_path, 'w:UTF-8') { |file| file.write("{\"direct\":true}\n") }
+        rescue StandardError => e
+          direct_error = "#{e.class}: #{e.message}"
+        end
+        atomic_replace = atomic_write(probe_path, "{\"replacement\":true}\n")
+        final_content = begin
+          File.read(probe_path, encoding: 'UTF-8')
+        rescue StandardError => e
+          "read_error: #{e.class}: #{e.message}"
+        end
+        File.chmod(0o644, probe_path) rescue nil
+        result = {
+          probe_path: probe_path,
+          platform: RUBY_PLATFORM,
+          chmod_readonly_applied: true,
+          direct_write_error: direct_error,
+          direct_write_blocked: !direct_error.nil?,
+          atomic_replace_result: atomic_replace,
+          atomic_replace_blocked: !atomic_replace[:ok],
+          final_content: final_content,
+          note: 'chmod/read-only semantics differ between Windows and POSIX; result is recorded as observed, not assumed.'
+        }
+        observations[:permission_probe] = result
+        TestHelpers.assert(result.key?(:direct_write_blocked) && result.key?(:atomic_replace_blocked), 'permission probe was not recorded')
+        result
+      ensure
+        if defined?(probe_path) && probe_path && File.exist?(probe_path)
+          File.chmod(0o644, probe_path) rescue nil
         end
       end
 
@@ -150,11 +182,23 @@ module ElectroProPrototype
         model.start_operation('P05 External Persistence Probe', true)
         model.set_attribute('ElectroProPrototypeP05', 'probe', 'inside_operation')
         model.commit_operation
+        after_commit_probe = model.get_attribute('ElectroProPrototypeP05', 'probe')
         # Sidecar write is intentionally performed outside any SketchUp operation.
         after_model_op = atomic_write(File.join(sidecar_root, 'sidecar_after_op.json'), "{\"probe\":\"after_operation\"}\n")
-        undo_result = TestHelpers.trigger_action('editUndo:')
+        undo_result = TestHelpers.undo
+        after_undo_probe = model.get_attribute('ElectroProPrototypeP05', 'probe')
         after_json = File.binread(File.join(sidecar_root, 'manifest.json'))
-        { undo_result: undo_result, sidecar_write: after_model_op, manifest_preserved: before_json == after_json }
+        TestHelpers.assert(undo_result[:ok], "Undo call failed: #{undo_result.inspect}")
+        TestHelpers.assert_equal('inside_operation', after_commit_probe, 'model attribute operation did not commit')
+        TestHelpers.assert(after_undo_probe.nil?, "Undo did not revert model attribute: #{after_undo_probe.inspect}")
+        TestHelpers.assert(before_json == after_json, 'model Undo modified sidecar manifest')
+        {
+          undo_result: undo_result,
+          sidecar_write: after_model_op,
+          model_attribute_after_commit: after_commit_probe,
+          model_attribute_after_undo: after_undo_probe,
+          manifest_preserved: before_json == after_json
+        }
       end
 
       TestHelpers.create_check(checks, 'sync state snapshot can be read after simulated restart') do
@@ -182,6 +226,16 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-05_persistence', run_dir, checks, data)
       ResultHelpers.output("P-05 persistence results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:observations] ||= defined?(observations) ? observations : {}
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-05_persistence', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-05 persistence aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def build_records(count)
@@ -247,6 +301,7 @@ module ElectroProPrototype
       content_hash = sha256(content_json)
       data_file_name = "records_r#{revision}.json"
       data_path = File.join(data_dir, data_file_name)
+      data_existed_before = File.exist?(data_path)
       data_write = atomic_write(data_path, JSON.generate(records))
       return { ok: false, stage: 'data', data_write: data_write, content_hash: content_hash } unless data_write[:ok]
 
@@ -266,13 +321,24 @@ module ElectroProPrototype
       }
       manifest_path = File.join(sidecar_root, 'manifest.json')
       manifest_write = atomic_write(manifest_path, "#{JSON.pretty_generate(manifest)}\n", fail_before_rename: fail_before_rename)
+      cleanup = nil
+      if !manifest_write[:ok] && !data_existed_before && File.file?(data_path)
+        begin
+          File.delete(data_path)
+          cleanup = { removed: true, path: data_path }
+        rescue StandardError => e
+          cleanup = { removed: false, path: data_path, error: "#{e.class}: #{e.message}" }
+        end
+      end
       {
         ok: manifest_write[:ok],
         stage: manifest_write[:ok] ? 'complete' : 'manifest',
         data_write: data_write,
         manifest_write: manifest_write,
+        cleanup_on_failure: cleanup,
+        cleanup: cleanup,
         manifest_valid: manifest_write[:ok] && File.file?(manifest_path),
-        file_valid: File.file?(data_path),
+        file_valid: manifest_write[:ok] && File.file?(data_path),
         revision: revision,
         content_hash: content_hash
       }

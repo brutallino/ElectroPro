@@ -166,3 +166,123 @@ Get-ChildItem -Path C:\ElectroProEvidence\Windows_2027 -Recurse -Filter result.j
 - **Ошибка `Sketchup.open_file` / Undo / HtmlDialog** — зафиксируйте точное сообщение и версию SketchUp, не обходите проверку подменой кода; это фактический результат для отчёта.
 - **Excel ругается на `probe.xlsx`** — сохраните скриншот/текст предупреждения и версию Excel/LibreOffice; не скрывайте проблему.
 - **Кракозябры в консоли/файлах** — проверьте `Encoding.default_external` и `Encoding.default_internal`; прототипы пишут файлы в UTF-8, но отображение консоли Windows зависит от версии SketchUp/шрифта. Зафиксируйте фактические значения.
+
+## 8. Повторный прогон после исправления дефектов прототипов (Windows, SketchUp Pro 2027)
+
+Первый прогон Windows 2027 сохранён как исторический: `C:\ElectroProEvidence\Windows_2027` и `ElectroPro_Windows_2027_evidence.zip`. **Не перезаписывайте его.** Повторный прогон выполняется в новый каталог evidence, например `Windows_2027_run2`.
+
+Перед повторным прогоном в коде прототипов исправлены дефекты самого harness (не архитектура/ADR):
+- P-01: `p01_report_acked` теперь возвращает `request_id`, поэтому JS self-test не уходит в timeout;
+- P-02: запись в `AttributeDictionary` исправлена на `dict[key] = value` (в API нет `AttributeDictionary#set_attribute`), добавлен вывод `result.json` при fatal error;
+- P-03/P-04/P-07: Undo/Redo переведены на синхронные `Sketchup.undo` / `Sketchup.redo` с fallback на `send_action`; observer callbacks определяются через duck typing (абстрактные классы SketchUp не отдают callbacks через `instance_methods`);
+- P-04: `instance_path` строится по именам групп, исправлен duplicate detector, добавлена диагностика Save As/reopen;
+- P-05: permission probe теперь проверяет read-only файл и честно фиксирует платформенное поведение; failed manifest удаляет orphan data-файл;
+- P-06: лучи raycast направлены на целевые поверхности без перекрытия, ошибки размещения не обрывают прогон;
+- P-08: `bridge.delayed_echo` возвращает `payload_index`, проверка 10 in-flight запросов становится корректной;
+- P-09: проверка атрибутов Definition без `AttributeDictionary#key?`;
+- P-10: ошибки датасета/сохранения фиксируются в `result.json` и не приводят к потере всего результата;
+- P-12: сравнение текстов аннотаций после save/reopen и диагностика;
+- общий helper reopen: перед `Sketchup.open_file` закрывается текущая модель (`model.close(true)`) и используется версионная сигнатура `open_file` (в SketchUp 2026+ с `with_status: true, show_version_warning_dialog: false`), чтобы не открывать повторно уже активный файл и не оставлять лишние вкладки в MDI SketchUp 2027; проверяется непустой SKP (0 байт = ошибка).
+
+### 8.1. Обновление файлов на Windows
+
+1. Скопируйте обновлённые каталоги `prototype\` и `docs\validation\` из репозитория в `C:\Work\ElectroPro` (старые evidence-файлы не удаляйте).
+2. Переустановите тестовое расширение P-01 (обязательно, иначе self-test снова уйдёт в timeout):
+   ```powershell
+   $pluginDir = Join-Path $env:APPDATA 'SketchUp\SketchUp 2027\SketchUp\Plugins'
+   $src = 'C:\Work\ElectroPro\prototype\P-01_environment\extension'
+   $extDir = Join-Path $pluginDir 'electropro_prototype_p01'
+   New-Item -ItemType Directory -Force -Path $extDir | Out-Null
+   Copy-Item "$src\electropro_prototype_p01.rb" $pluginDir -Force
+   Copy-Item "$src\electropro_prototype_p01\*" $extDir -Recurse -Force
+   ```
+3. Полностью закройте и запустите SketchUp Pro 2027 заново.
+4. Создайте новый каталог evidence:
+   ```powershell
+   New-Item -ItemType Directory -Force -Path C:\ElectroProEvidence\Windows_2027_run2 | Out-Null
+   ```
+5. В Ruby Console задайте **новый** корень evidence:
+   ```ruby
+   ENV['ELECTROPRO_PROTO_RESULTS_DIR'] = 'C:/ElectroProEvidence/Windows_2027_run2'
+   ```
+6. Для P-01 заново пройдите шаги 3.2 (Extension Manager, меню/toolbar, `Run bridge self-test`, `Run self-test 5 times`, закрытие/открытие диалога, перезапуск), затем выполните `environment_probe.rb`. Должен появиться `Self-test passed` и JSON report с `result: passed` без timeout. Сохраните скриншоты и текст консоли.
+
+### 8.2. Команды повторного запуска P-02…P-12
+
+Перед **каждым** прототипом: `File → New` и убедитесь, что модель пустая (`Sketchup.active_model.entities.length == 0`). Не запускайте несколько `load` подряд в одной модели; прототипы P-04/P-09/P-10/P-12 сами закрывают текущую модель перед reopen — не открывайте вручную их промежуточные SKP во время прогона.
+
+```ruby
+# P-02 Storage
+load 'C:/Work/ElectroPro/prototype/P-02_storage/run.rb'
+```
+```ruby
+# P-03 Operations (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-03_operations/run.rb'
+```
+```ruby
+# P-04 Identity (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-04_identity/run.rb'
+# затем вручную: открыть P-04_identity_test.skp из нового run-каталога (свежая вкладка),
+# скопировать/вставить P04_Root и выполнить scan_duplicates.rb
+```
+```ruby
+# P-05 Persistence (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-05_persistence/run.rb'
+```
+```ruby
+# P-06 Geometry (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-06_geometry/run.rb'
+```
+```ruby
+# P-07 Geometry Rebuild / Observers (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-07_geometry_rebuild/run.rb'
+# затем ручные native tools Move/Erase/Rotate/Scale + Undo на тестовом SKP
+```
+```ruby
+# P-08 Bridge (новая пустая модель; дождаться финального JS report)
+load 'C:/Work/ElectroPro/prototype/P-08_bridge/run.rb'
+```
+```ruby
+# P-09 Components (новая пустая модель)
+load 'C:/Work/ElectroPro/prototype/P-09_components/run.rb'
+# затем вручную: открыть P-09_catalog_components.skp или ..._save_as.skp из нового run-каталога
+# (свежая вкладка, без автоматического clone из прогона), скопировать/вставить экземпляр и выполнить scan_duplicates.rb
+```
+```ruby
+# P-12 Localization (новая пустая модель; дождаться DOM report)
+load 'C:/Work/ElectroPro/prototype/P-12_localization/run.rb'
+```
+```ruby
+# P-10 Performance (новая пустая модель; может занять длительное время)
+load 'C:/Work/ElectroPro/prototype/P-10_performance/run.rb'
+```
+```ruby
+# P-11 Export (новая пустая модель; затем открыть probe.xlsx в Excel/LibreOffice)
+load 'C:/Work/ElectroPro/prototype/P-11_export/run.rb'
+```
+
+Примечания:
+- P-10 запускайте последним и не закрывайте SketchUp до появления `P-10 performance results written to ...`; при длительном выполнении дождитесь завершения/ошибки, не прерывайте, чтобы получить `result.json`.
+- Для P-02 на 5 MB строк и P-10 на больших датасетах возможны длительные операции; это часть замеров.
+- Если в `result.json` есть `fatal_error`, это не скрывается: сохраните `result.json`, полный вывод Ruby Console и скриншот.
+
+### 8.3. Новый evidence ZIP
+
+После завершения всех 12 прототипов и ручных проверок (P-01 скриншоты, P-07 native tools, P-09/P-04 copy/paste scan, P-11 Excel/LibreOffice, P-12 UI/аннотации, P-08 диалог):
+```powershell
+Get-ChildItem -Path C:\ElectroProEvidence\Windows_2027_run2 -Recurse -Filter result.json |
+  ForEach-Object {
+    $j = Get-Content $_.FullName -Raw | ConvertFrom-Json
+    [pscustomobject]@{
+      Prototype = $j.prototype_id
+      Total     = $j.summary.checks_total
+      Passed    = $j.summary.checks_passed
+      Failed    = $j.summary.checks_failed
+      Path      = $_.FullName
+    }
+  } | Format-Table -AutoSize
+
+Compress-Archive -Path C:\ElectroProEvidence\Windows_2027_run2\* `
+  -DestinationPath C:\ElectroProEvidence\ElectroPro_Windows_2027_run2_evidence.zip -Force
+```
+Ожидается наличие `result.json` для всех 12 прототипов и `fatal_error` отсутствует; failed checks допускаются только как задокументированный фактический результат API, а не как скрытая ошибка. Пришлите новый ZIP и вывод таблицы/консоли для обновления отчётов и матрицы RISK.

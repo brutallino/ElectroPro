@@ -19,7 +19,7 @@
    - проверяет вложенный `start_operation`;
    - выполняет 100 циклов create/undo/redo (настраивается `ELECTROPRO_P03_CYCLES`);
    - фиксирует доступные observer callbacks и события.
-4. Если стандартное действие Undo/Redo не сработало через `Sketchup.send_action`, зафиксируйте это и выполните шаг вручную, отметив в отчёте.
+4. Прототип использует синхронные `Sketchup.undo` / `Sketchup.redo` (SketchUp 2021+ для redo), а при их отсутствии — fallback `Sketchup.send_action('editUndo:'/'editRedo:')`. Если Undo/Redo объективно не срабатывает, зафиксируйте это в `result.json`/отчёте и при необходимости выполните шаг вручную.
 
 ## Важно
 

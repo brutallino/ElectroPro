@@ -152,6 +152,7 @@ module ElectroProPrototype
             respond(dialog, request_id, {
               echo: payload['echo'],
               index: payload['index'],
+              payload_index: payload['index'],
               delayed: true,
               delay_ms: delay_ms,
               delivered_after_scheduling_ms: delay_ms,

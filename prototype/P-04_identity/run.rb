@@ -33,11 +33,15 @@ module ElectroProPrototype
 
       skp_path = File.join(run_dir, 'P-04_identity_test.skp')
       TestHelpers.assert_safe_output_path!(skp_path, run_dir)
-      save_seconds, saved = BenchmarkHelpers.measure_seconds { model.save(skp_path) }
-      measurements[:save] = { seconds: save_seconds, saved: saved, bytes: BenchmarkHelpers.file_size_bytes(skp_path) }
+      save_details = TestHelpers.save_model_file(model, skp_path)
+      measurements[:save] = save_details
+      TestHelpers.assert(save_details[:saved], "model.save failed: #{save_details.inspect}")
+      TestHelpers.assert(save_details[:non_empty], "model.save produced missing/empty SKP: #{save_details.inspect}")
 
-      open_seconds, reopened = BenchmarkHelpers.measure_seconds { TestHelpers.reopen_model(skp_path) }
-      measurements[:reopen] = { seconds: open_seconds }
+      open_seconds, reopened = BenchmarkHelpers.measure_seconds do
+        TestHelpers.reopen_model(skp_path, close_model: model)
+      end
+      measurements[:reopen] = { seconds: open_seconds, diagnostics: TestHelpers.last_reopen_info }
       model = reopened
       guid_after_reopen = safe_model_guid(model)
 
@@ -51,7 +55,7 @@ module ElectroProPrototype
 
       TestHelpers.create_check(checks, 'nested instance_path traversal after reopen') do
         observed = collect_project_entities(model)
-        nested = observed.select { |item| item[:path].any? { |part| part.include?(NESTED_GROUP_NAME) } }
+        nested = observed.select { |item| item[:path].any? { |part| part.to_s.include?(NESTED_GROUP_NAME) } }
         TestHelpers.assert(nested.length >= 1, 'Nested project entities were not found')
         { nested_count: nested.length, examples: nested.first(3) }
       end
@@ -68,24 +72,32 @@ module ElectroProPrototype
         save_as_path = File.join(run_dir, 'P-04_identity_save_as.skp')
         TestHelpers.assert_safe_output_path!(save_as_path, run_dir)
         guid_before_save_as = safe_model_guid(model)
-        save_as_seconds, save_as_result = BenchmarkHelpers.measure_seconds { model.save(save_as_path) }
+        save_as_details = TestHelpers.save_model_file(model, save_as_path)
         model_after_save_as = Sketchup.active_model
         guid_after_save_as = safe_model_guid(model_after_save_as)
-        reopened_as = TestHelpers.reopen_model(save_as_path)
+        measurements[:save_as] = {
+          seconds: save_as_details[:seconds],
+          save_result: save_as_details[:result],
+          saved: save_as_details[:saved],
+          bytes: save_as_details[:bytes],
+          non_empty: save_as_details[:non_empty],
+          model_path_after_save: model_after_save_as ? model_after_save_as.path : nil,
+          guid_before: guid_before_save_as,
+          guid_after: guid_after_save_as,
+          save_details: save_as_details
+        }
+        TestHelpers.assert(save_as_details[:saved], "Save As failed: #{save_as_details.inspect}")
+        TestHelpers.assert(save_as_details[:non_empty], "Save As produced missing/empty SKP: #{save_as_details.inspect}")
+        reopened_as = TestHelpers.reopen_model(save_as_path, close_model: model_after_save_as)
+        measurements[:save_as][:reopen_diagnostics] = TestHelpers.last_reopen_info
         observed = collect_project_entities(reopened_as)
         TestHelpers.assert_equal(INSTANCE_COUNT, observed.length, 'instance count changed after Save As')
         TestHelpers.assert_equal([], duplicate_uuids(observed), 'duplicate UUIDs after Save As')
-        measurements[:save_as] = {
-          seconds: save_as_seconds,
-          save_result: save_as_result,
-          bytes: BenchmarkHelpers.file_size_bytes(save_as_path),
-          guid_before: guid_before_save_as,
-          guid_after: guid_after_save_as,
-          reopened_path: reopened_as.path
-        }
+        measurements[:save_as][:reopened_path] = reopened_as.path
         {
-          saved: save_as_result != false,
-          model_path: model_after_save_as.path,
+          saved: save_as_details[:saved],
+          bytes: save_as_details[:bytes],
+          model_path: model_after_save_as ? model_after_save_as.path : nil,
           guid_before: guid_before_save_as,
           guid_after: guid_after_save_as,
           entity_count: observed.length,
@@ -104,14 +116,16 @@ module ElectroProPrototype
         entity.erase!
         model.commit_operation
         after_delete = find_entity_by_uuid(model, target[:entity_uuid])
-        undo_result = TestHelpers.trigger_action('editUndo:')
+        undo_result = TestHelpers.undo
         after_undo = find_entity_by_uuid(model, target[:entity_uuid])
         TestHelpers.assert(after_delete.nil?, 'Entity still present after delete')
+        TestHelpers.assert(undo_result[:ok], "Undo call failed: #{undo_result.inspect}")
         TestHelpers.assert(after_undo, 'Entity was not restored by Undo')
         {
           uuid: target[:entity_uuid],
           persistent_id_before: target[:persistent_id],
           persistent_id_after_undo: safe_persistent_id(after_undo),
+          persistent_id_preserved: target[:persistent_id] == safe_persistent_id(after_undo),
           undo_result: undo_result
         }
       end
@@ -120,6 +134,7 @@ module ElectroProPrototype
         model = Sketchup.active_model
         observed = collect_project_entities(model)
         duplicate_source = observed.first
+        TestHelpers.assert(duplicate_source, 'No source entity for duplicate UUID probe')
         duplicate_group = nil
         begin
           model.start_operation('P04 Duplicate UUID Probe', true)
@@ -131,12 +146,20 @@ module ElectroProPrototype
           model.abort_operation rescue nil
           raise
         end
+        observed_after = collect_project_entities(model)
         duplicates = scan_model_duplicates(model)
+        diagnostics = {
+          duplicate_group_present: model.entities.grep(Sketchup::Group).any? { |group| group.name == 'P04_Duplicate_UUID_Probe' },
+          duplicate_group_uuid: duplicate_group ? duplicate_group.get_attribute(DICT_NAME, 'entity_uuid') : nil,
+          observed_before_count: observed.length,
+          observed_after_count: observed_after.length,
+          duplicates: duplicates
+        }
         TestHelpers.assert(
           duplicates.any? { |item| item[:entity_uuid] == duplicate_source[:entity_uuid] && item[:count] >= 2 },
-          'Duplicate UUID detector did not report the intentional duplicate'
+          "Duplicate UUID detector did not report the intentional duplicate (#{diagnostics.inspect})"
         )
-        { detected_duplicates: duplicates.length, duplicate_uuid: duplicate_source[:entity_uuid] }
+        { detected_duplicates: duplicates.length, duplicate_uuid: duplicate_source[:entity_uuid], diagnostics: diagnostics }
       end
 
       TestHelpers.create_check(checks, 'model.guid observed before/after Save As') do
@@ -160,6 +183,16 @@ module ElectroProPrototype
       summary = ResultHelpers.write_run_result('P-04_identity', run_dir, checks, data)
       ResultHelpers.output("P-04 identity results written to #{run_dir}")
       summary
+    rescue StandardError => e
+      checks ||= []
+      fatal_data = defined?(data) && data.is_a?(Hash) ? data : {}
+      fatal_data[:measurements] ||= measurements if defined?(measurements) && measurements.is_a?(Hash)
+      ResultHelpers.record_fatal_error(checks, fatal_data, e)
+      if defined?(run_dir) && run_dir
+        ResultHelpers.write_run_result('P-04_identity', run_dir, checks, fatal_data)
+      end
+      ResultHelpers.output("P-04 identity aborted with fatal error: #{e.class}: #{e.message}; result.json written")
+      nil
     end
 
     def build_definitions(model)
@@ -199,8 +232,19 @@ module ElectroProPrototype
       expected[entity_uuid] = {
         entity_uuid: entity_uuid,
         persistent_id: safe_persistent_id(instance),
-        path: path_prefix + [safe_persistent_id(instance)]
+        path: path_prefix + [safe_persistent_id(instance)],
+        path_names: path_prefix.dup
       }
+    end
+
+    def entity_path_part(entity)
+      if entity.respond_to?(:name)
+        name = entity.name.to_s
+        return name unless name.empty?
+      end
+      "#{entity.class.name}##{safe_persistent_id(entity)}"
+    rescue StandardError
+      entity.class.name
     end
 
     def safe_persistent_id(entity)
@@ -234,11 +278,12 @@ module ElectroProPrototype
             entity_uuid: entity_uuid,
             persistent_id: safe_persistent_id(entity),
             path: path.dup,
+            path_names: path.dup,
             class_name: entity.class.name
           }
         end
         if entity.respond_to?(:entities)
-          walk_entities(entity.entities, path + [safe_persistent_id(entity)], results)
+          walk_entities(entity.entities, path + [entity_path_part(entity)], results)
         elsif entity.respond_to?(:definition) && entity.respond_to?(:make_unique)
           # Do not recurse into shared definition geometry here; nested project groups are in group entities.
         end

@@ -97,21 +97,160 @@ module ElectroProPrototype
       }
     end
 
-    def reopen_model(path)
+    def monotonic_time
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    rescue NameError
+      Time.now.to_f
+    end
+
+    def last_reopen_info
+      @last_reopen_info
+    end
+
+    def same_path?(path_a, path_b)
+      expanded_a = File.expand_path(path_a.to_s)
+      expanded_b = File.expand_path(path_b.to_s)
+      if File::ALT_SEPARATOR
+        expanded_a.tr('\\', '/').casecmp?(expanded_b.tr('\\', '/'))
+      else
+        expanded_a == expanded_b
+      end
+    end
+
+    def save_model_file(model, path)
+      started = monotonic_time
       assert_sketchup!
-      assert(File.file?(path), "Saved model not found: #{path}")
+      result = model.save(path)
+      seconds = monotonic_time - started
+      exists = File.file?(path)
+      bytes = exists ? File.size(path) : nil
+      {
+        path: path,
+        result: result,
+        saved: result != false,
+        exists: exists,
+        bytes: bytes,
+        non_empty: bytes.to_i.positive?,
+        seconds: seconds,
+        active_model_path: Sketchup.active_model ? Sketchup.active_model.path.to_s : nil
+      }
+    rescue StandardError => e
+      exists = File.file?(path) rescue false
+      bytes = exists ? File.size(path) : nil
+      {
+        path: path,
+        result: false,
+        saved: false,
+        exists: exists,
+        bytes: bytes,
+        non_empty: bytes.to_i.positive?,
+        seconds: monotonic_time - started,
+        active_model_path: Sketchup.active_model ? Sketchup.active_model.path.to_s : nil,
+        error: "#{e.class}: #{e.message}"
+      }
+    end
+
+    def close_model_for_reopen(model)
+      info = { attempted: !model.nil?, close_method: nil, closed: false, active_model_path_after_close: nil }
+      return info unless model
+
+      unless model.respond_to?(:close)
+        info[:error] = 'model.close is not available'
+        return info
+      end
+
+      model.close(true)
+      info[:close_method] = 'model.close(true)'
+      info[:closed] = true
+      sleep(0.05)
+      active = Sketchup.active_model
+      info[:active_model_path_after_close] = active ? active.path.to_s : nil
+      info
+    rescue StandardError => e
+      info[:error] = "#{e.class}: #{e.message}"
+      info
+    end
+
+    def open_model_file(path)
+      version_number = Sketchup.respond_to?(:version_number) ? Sketchup.version_number.to_i : 0
+      method_used = nil
+      result = nil
+      begin
+        if version_number >= 2_600_000_000
+          method_used = 'open_file(path, with_status: true, show_version_warning_dialog: false)'
+          result = Sketchup.open_file(path, with_status: true, show_version_warning_dialog: false)
+        elsif version_number >= 2_100_000_000
+          method_used = 'open_file(path, with_status: true)'
+          result = Sketchup.open_file(path, with_status: true)
+        else
+          method_used = 'open_file(path)'
+          result = Sketchup.open_file(path)
+        end
+      rescue ArgumentError
+        method_used = 'open_file(path) [fallback after ArgumentError]'
+        result = Sketchup.open_file(path)
+      end
+      { result: result, method: method_used }
+    end
+
+    def reopen_model(path, close_model: nil, wait_timeout: 15.0)
+      assert_sketchup!
+      expanded_path = File.expand_path(path)
+      assert(File.file?(expanded_path), "Saved model not found: #{path}")
+      file_bytes = File.size(expanded_path)
+      assert(file_bytes.positive?, "Saved model file is empty (0 bytes): #{path}")
       unless Sketchup.respond_to?(:open_file)
         raise AssertionError, 'Sketchup.open_file is not available; reopen the generated model manually and run verify stage'
       end
 
-      result = Sketchup.open_file(path)
-      assert(result != false, "Sketchup.open_file returned false for #{path}")
-      model = Sketchup.active_model
-      assert(model, 'No active model after Sketchup.open_file')
-      assert_equal(
-        File.expand_path(path),
-        File.expand_path(model.path.to_s),
-        'Opened model path does not match requested path'
+      close_info = close_model_for_reopen(close_model)
+      open_info = open_model_file(expanded_path)
+      first_open_result = open_info[:result]
+      retried_after_file_new = false
+      if open_info[:result] == false && Sketchup.active_model.nil? && Sketchup.respond_to?(:file_new)
+        Sketchup.file_new
+        retried_after_file_new = true
+        open_info = open_model_file(expanded_path)
+      end
+      result = open_info[:result]
+      active_after_open = Sketchup.active_model
+      diagnostic = {
+        path: expanded_path,
+        file_bytes: file_bytes,
+        close_info: close_info,
+        open_method: open_info[:method],
+        first_open_result: first_open_result,
+        retried_after_file_new: retried_after_file_new,
+        open_result: result,
+        active_model_path_immediately_after_open: active_after_open ? active_after_open.path.to_s : nil
+      }
+      assert(
+        result != false,
+        "Sketchup.open_file returned false for #{path} (#{diagnostic.inspect})"
+      )
+
+      started = monotonic_time
+      model = nil
+      loop do
+        model = Sketchup.active_model
+        if model && !model.equal?(close_model) && same_path?(model.path.to_s, expanded_path)
+          break
+        end
+        break if monotonic_time - started >= wait_timeout
+
+        sleep(0.1)
+      end
+      diagnostic[:wait_seconds] = (monotonic_time - started).round(3)
+      diagnostic[:active_model_path_after_wait] = model ? model.path.to_s : nil
+      @last_reopen_info = diagnostic
+      assert(model, "No active model after Sketchup.open_file (#{diagnostic.inspect})")
+      assert(
+        !model.equal?(close_model),
+        "Active model is still the previously closed model after open_file (#{diagnostic.inspect})"
+      )
+      assert(
+        same_path?(model.path.to_s, expanded_path),
+        "Opened model path does not match requested path (#{diagnostic.inspect})"
       )
       model
     end
@@ -122,6 +261,32 @@ module ElectroProPrototype
       Sketchup.send_action(action)
     rescue StandardError => e
       { ok: false, action: action, error: "#{e.class}: #{e.message}" }
+    end
+
+    def undo
+      assert_sketchup!
+      if Sketchup.respond_to?(:undo)
+        Sketchup.undo
+        { ok: true, method: 'Sketchup.undo' }
+      else
+        result = trigger_action('editUndo:')
+        result.is_a?(Hash) ? result : { ok: true, method: 'send_action(editUndo:)' }
+      end
+    rescue StandardError => e
+      { ok: false, method: 'undo', error: "#{e.class}: #{e.message}" }
+    end
+
+    def redo
+      assert_sketchup!
+      if Sketchup.respond_to?(:redo)
+        Sketchup.redo
+        { ok: true, method: 'Sketchup.redo' }
+      else
+        result = trigger_action('editRedo:')
+        result.is_a?(Hash) ? result : { ok: true, method: 'send_action(editRedo:)' }
+      end
+    rescue StandardError => e
+      { ok: false, method: 'redo', error: "#{e.class}: #{e.message}" }
     end
 
     def mm_value(value)
