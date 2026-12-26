@@ -317,3 +317,25 @@ load 'C:/Work/ElectroPro/prototype/P-12_localization/run.rb'
 load 'C:/Work/ElectroPro/prototype/P-04_identity/scan_duplicates.rb'
 ```
 Соберите `C:\ElectroProEvidence\Windows_2027_run3` в `ElectroPro_Windows_2027_run3_evidence.zip` и пришлите вместе с выводом консоли. После этого будут обновлены все 12 отчётов, матрица RISK и итоговый отчёт Phase 0.8.
+
+### 8.5. Минимальный повторный прогон после анализа `Windows_2027_run3`
+
+В run3 P-02 (8/8) и P-12 (9/9, плюс подтверждённые скриншотом RU/UK/EN глифы и DOM 42/42) прошли полностью. В P-04 duplicate-probe создавал новую группу в операции и группа исчезала после commit; проверка переведена на дублирование UUID-атрибута существующей сущности с восстановлением атрибута. В P-06 `Vector3d#*` в SketchUp — это векторное произведение, а не скалярное; смещение теперь вычисляется явно через `Geom::Vector3d.new(...)`.
+
+Нужен только один короткий прогон двух прототипов в новый каталог `Windows_2027_run4`:
+
+```ruby
+ENV['ELECTROPRO_PROTO_RESULTS_DIR'] = 'C:/ElectroProEvidence/Windows_2027_run4'
+```
+Перед каждым — новая пустая модель (`File → New`):
+```ruby
+load 'C:/Work/ElectroPro/prototype/P-04_identity/run.rb'
+```
+```ruby
+load 'C:/Work/ElectroPro/prototype/P-06_geometry/run.rb'
+```
+Для ручной проверки P-04 откройте `P-04_identity_test.skp` из `Windows_2027_run4`, в окне модели (Outliner/Entities) выделите и скопируйте/вставьте группу `P04_Root` (`Ctrl+C`, `Ctrl+V`), затем выполните:
+```ruby
+load 'C:/Work/ElectroPro/prototype/P-04_identity/scan_duplicates.rb'
+```
+Снимите `Windows_2027_run4` в `ElectroPro_Windows_2027_run4_evidence.zip`.

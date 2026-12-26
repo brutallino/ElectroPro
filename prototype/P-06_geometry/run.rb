@@ -238,8 +238,14 @@ module ElectroProPrototype
           hit_point = hit[0]
           normal = surface[:normal].normalize
           offset_mm = (index % 5) * 10.0
-          # Vector3d#* expects a Float in SketchUp internal units (inches), not a Length object.
-          expected_position = hit_point + normal * offset_mm.mm.to_f
+          # Geom::Vector3d#* is the cross product in SketchUp; scale components explicitly.
+          offset_internal = offset_mm.mm.to_f
+          offset_vector = Geom::Vector3d.new(
+            normal.x * offset_internal,
+            normal.y * offset_internal,
+            normal.z * offset_internal
+          )
+          expected_position = hit_point + offset_vector
           transform = Geom::Transformation.axes(
             expected_position,
             *basis_axes(normal)

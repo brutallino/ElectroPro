@@ -108,39 +108,36 @@ module ElectroProPrototype
       TestHelpers.create_check(checks, 'duplicate UUID detector detects pasted/duplicated attributes') do
         model = Sketchup.active_model
         observed = collect_project_entities(model)
-        duplicate_source = observed.first
-        TestHelpers.assert(duplicate_source, 'No source entity for duplicate UUID probe')
+        TestHelpers.assert(observed.length >= 2, "Not enough entities for duplicate UUID probe: #{observed.length}")
+        duplicate_source = observed[0]
+        duplicate_target = observed[1]
+        target_entity = resolve_entity_by_uuid(model, duplicate_target[:entity_uuid])
+        TestHelpers.assert(target_entity, 'Target entity for duplicate UUID probe is not resolvable')
         begin
-          model.start_operation('P04 Duplicate UUID Probe', true)
-          probe_group = model.entities.add_group
-          probe_group.name = 'P04_Duplicate_UUID_Probe'
-          probe_group.set_attribute(DICT_NAME, 'entity_uuid', duplicate_source[:entity_uuid])
-          model.commit_operation
-        rescue StandardError
-          model.abort_operation rescue nil
-          raise
+          # Simulate duplicated attributes on an existing entity; the detector must report both instances.
+          target_entity.set_attribute(DICT_NAME, 'entity_uuid', duplicate_source[:entity_uuid])
+          observed_after = collect_project_entities(model)
+          duplicates = scan_model_duplicates(model)
+          diagnostics = {
+            source_uuid: duplicate_source[:entity_uuid],
+            target_original_uuid: duplicate_target[:entity_uuid],
+            target_persistent_id: duplicate_target[:persistent_id],
+            observed_before_count: observed.length,
+            observed_after_count: observed_after.length,
+            duplicates: duplicates
+          }
+          TestHelpers.assert(
+            duplicates.any? { |item| item[:entity_uuid] == duplicate_source[:entity_uuid] && item[:count] >= 2 },
+            "Duplicate UUID detector did not report the intentional duplicate (#{diagnostics.inspect})"
+          )
+          { detected_duplicates: duplicates.length, duplicate_uuid: duplicate_source[:entity_uuid], diagnostics: diagnostics }
+        ensure
+          begin
+            target_entity.set_attribute(DICT_NAME, 'entity_uuid', duplicate_target[:entity_uuid]) if target_entity
+          rescue StandardError
+            nil
+          end
         end
-        observed_after = collect_project_entities(model)
-        duplicates = scan_model_duplicates(model)
-        persisted_group = model.entities.grep(Sketchup::Group).find { |group| group.name == 'P04_Duplicate_UUID_Probe' }
-        persisted_uuid = begin
-          persisted_group ? persisted_group.get_attribute(DICT_NAME, 'entity_uuid') : nil
-        rescue StandardError => e
-          "read_error: #{e.class}: #{e.message}"
-        end
-        diagnostics = {
-          duplicate_group_present: !persisted_group.nil?,
-          duplicate_group_uuid: persisted_uuid,
-          observed_before_count: observed.length,
-          observed_after_count: observed_after.length,
-          duplicates: duplicates
-        }
-        TestHelpers.assert(persisted_group, "Duplicate probe group is missing (#{diagnostics.inspect})")
-        TestHelpers.assert(
-          duplicates.any? { |item| item[:entity_uuid] == duplicate_source[:entity_uuid] && item[:count] >= 2 },
-          "Duplicate UUID detector did not report the intentional duplicate (#{diagnostics.inspect})"
-        )
-        { detected_duplicates: duplicates.length, duplicate_uuid: duplicate_source[:entity_uuid], diagnostics: diagnostics }
       end
 
       TestHelpers.create_check(checks, 'delete and Undo restore geometry and UUID') do
