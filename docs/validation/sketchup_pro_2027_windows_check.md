@@ -286,3 +286,34 @@ Compress-Archive -Path C:\ElectroProEvidence\Windows_2027_run2\* `
   -DestinationPath C:\ElectroProEvidence\ElectroPro_Windows_2027_run2_evidence.zip -Force
 ```
 Ожидается наличие `result.json` для всех 12 прототипов и `fatal_error` отсутствует; failed checks допускаются только как задокументированный фактический результат API, а не как скрытая ошибка. Пришлите новый ZIP и вывод таблицы/консоли для обновления отчётов и матрицы RISK.
+
+### 8.4. Минимальный повторный прогон после анализа `Windows_2027_run2`
+
+В `Windows_2027_run2` не запускался P-12; в P-02 выявлено неподдерживаемое хранение Hash, в P-04 ошибка диагностики после Undo, в P-06 ошибка `Vector3d#*` с `Length`. Эти дефекты прототипов исправлены. Переустанавливать P-01 не нужно. Запустите только 4 прототипа в новый каталог `Windows_2027_run3`:
+
+```ruby
+ENV['ELECTROPRO_PROTO_RESULTS_DIR'] = 'C:/ElectroProEvidence/Windows_2027_run3'
+```
+Перед каждым пунктом — новая пустая модель (`File → New`):
+
+```ruby
+# P-02 Storage (Hash будет записан как неподдерживаемый тип, остальные типы проверяются)
+load 'C:/Work/ElectroPro/prototype/P-02_storage/run.rb'
+```
+```ruby
+# P-04 Identity
+load 'C:/Work/ElectroPro/prototype/P-04_identity/run.rb'
+```
+```ruby
+# P-06 Geometry
+load 'C:/Work/ElectroPro/prototype/P-06_geometry/run.rb'
+```
+```ruby
+# P-12 Localization (в run2 отсутствовал; дождаться DOM report в result.json)
+load 'C:/Work/ElectroPro/prototype/P-12_localization/run.rb'
+```
+Для ручной проверки P-04: откройте свежий `P-04_identity_test.skp` из `Windows_2027_run3`, скопируйте/вставьте `P04_Root`, затем в Ruby Console выполните именно `load`, а не строку пути:
+```ruby
+load 'C:/Work/ElectroPro/prototype/P-04_identity/scan_duplicates.rb'
+```
+Соберите `C:\ElectroProEvidence\Windows_2027_run3` в `ElectroPro_Windows_2027_run3_evidence.zip` и пришлите вместе с выводом консоли. После этого будут обновлены все 12 отчётов, матрица RISK и итоговый отчёт Phase 0.8.

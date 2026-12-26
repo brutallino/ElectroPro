@@ -137,12 +137,18 @@ module ElectroProPrototype
       values.each do |key, value|
         begin
           dict[key] = value
+          if value.is_a?(Hash) && dict[key].nil?
+            errors[key] = "unsupported value type #{value.class}: assignment did not persist (read back nil)"
+          end
         rescue StandardError => e
           errors[key] = "#{e.class}: #{e.message}"
         end
       end
       begin
         dict['nil_probe'] = nil
+        if dict.respond_to?(:keys) && !dict.keys.include?('nil_probe')
+          errors['nil_probe'] = 'nil value is not persisted as an attribute key (observed read-back absent)'
+        end
       rescue StandardError => e
         errors['nil_probe'] = "#{e.class}: #{e.message}"
       end

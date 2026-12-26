@@ -98,6 +98,7 @@ module ElectroProPrototype
       end
 
       TestHelpers.create_check(checks, '1000 placements have expected surface orientation') do
+        TestHelpers.assert_equal(PLACEMENT_COUNT, placements.length, 'placements unavailable for orientation check')
         min_dot = placements.map { |item| item[:normal_dot] }.min || 0.0
         TestHelpers.assert(min_dot > 0.99, "orientation dot #{min_dot} below threshold")
         { min_normal_dot: min_dot, count: placements.length }
@@ -237,7 +238,8 @@ module ElectroProPrototype
           hit_point = hit[0]
           normal = surface[:normal].normalize
           offset_mm = (index % 5) * 10.0
-          expected_position = hit_point + normal * offset_mm.mm
+          # Vector3d#* expects a Float in SketchUp internal units (inches), not a Length object.
+          expected_position = hit_point + normal * offset_mm.mm.to_f
           transform = Geom::Transformation.axes(
             expected_position,
             *basis_axes(normal)
