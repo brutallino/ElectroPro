@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-12_localization/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Verified` |
 
 ## 2. Objective
 
@@ -27,6 +27,8 @@
 Фактическая среда: Linux x86_64 без SketchUp Pro/CEF; Ruby SketchUp недоступен. Локально:
 - установлен Ruby 3.2.9 (`2025-07-24 revision 8f611e0c46`, не SketchUp Ruby); использован для pure-logic preflight модуля без вызовов SketchUp (ранее также выполнялся на Ruby 3.0.2p107 с теми же результатами);
 - Node.js v18.20.8 — проверка синтаксиса `<script>` в `dialog.html` и парсинг JSON locale-файлов.
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -51,58 +53,45 @@
 
 ## 6. Actual Results
 
-**Целевой запуск в SketchUp Pro 2024+ не выполнялся.** `UI::HtmlDialog`, CEF-рендеринг, `Sketchup::Text`, save/reopen SKP и визуальное отображение шрифтов не проверены.
+**Windows 2027 (run3, `Windows_2027_run3`, 2026-12-26T21:21:35Z): 9/9 checks PASS; визуальная проверка скриншотом PASS.**
 
-Локальный pure-logic preflight (Ruby 3.2.9, Linux, **не** SketchUp Ruby; повторено после установки системного Ruby):
-- загрузка locale-файлов: `en`, `ru`, `uk` — OK; JSON-файлы валидны (также проверено Node);
-- `validate_catalogs`: `valid=true`, missing=0, extra=0, placeholder mismatches=0, plural errors=0, type errors=0;
-- синтетически «битые» данные: missing/extra/placeholder/plural обнаружены — все `true`;
-- разрешение ключей: 27/27 (100%), unresolved=0, missing log=0;
-- fallback probe: вернул английский `ElectroPro localization prototype`, missing log=1, неизвестный ключ дал sentinel `{missing:...}`;
-- плюрализация: категории/непустые формы/тексты — все `true`;
-- форматирование: `all_match=true`, расхождений 0; примеры: ru/uk `1 234 567,89`, `26.12.2026`, `1 500,25 мм`, `45,50 м²`; en `1,234,567.89`, `12/26/2026`, `1,500.25 mm`, `45.50 m²`.
-
-Локально: `ruby -c prototype/P-12_localization/run.rb` (Ruby 3.2.9) — синтаксис OK; `node --check` для `dialog.html` — синтаксис OK.
+- Locale-файлы `ru`, `uk`, `en` загружаются; `UA` не используется; коды строго `ru`/`uk`/`en`.
+- Валидация каталогов: `valid=true`, 0 missing/extra/placeholder/plural/type ошибок; synthetic bad-catalog probe обнаружил missing, extra, placeholder mismatch, missing plural form — PASS.
+- Разрешение ключей: 27/27 (100%); missing key логируется и fallback на English работает; unknown key возвращает sentinel.
+- Плюрализация RU/UK/EN на 20 тестовых числах — PASS; форматирование чисел/дат/мм/площади — PASS (ru/uk: `1 234 567,89`, `26.12.2026`, `1 500,25 мм`, `45,50 м²`; en: `1,234,567.89`, `12/26/2026`, `1,500.25 mm`, `45.50 м²`).
+- `Sketchup::Text` аннотации: 9 строк (RU/UK/EN), save `P-12_localization_annotations.skp` 335 481 байт, reopen и точное сравнение строк — PASS, порядок сохранён.
+- HtmlDialog/CEF: DOM 42/42 PASS, `display_result.json` записан; UA Chrome `149.0.7827.156 SketchUp Pro/27.0 (PC)`.
+- **Скриншот (23:22:13):** визуально подтверждены корректные RU/UK/EN глифы в колонках HtmlDialog (включая NBSP, `²`, `І`, `ї`, апостроф) и в 3D-аннотациях модели, без «кракозябр» и квадратов. Наблюдение: 3D-аннотации частично визуально накладываются друг на друга из-за малого шага размещения x=300 мм в прототипе; на читаемость глифов не влияет.
 
 ## 7. Measurements
 
-Целевые измерения CEF/UI отсутствуют. Локальный preflight (не target): 3 locale-файла, 9 ключей-листьев в EN (27 проверок разрешения с учётом RU/UK), 20 тестовых чисел на локаль, 0 расхождений pure-логики.
+- Ключей EN: 9 leaf; resolved 27/27 (3 locale).
+- Глифы/DOM: 42/42 exact text items; 9 SKP annotations; SKP 335 481 байт.
+- Runtime pure logic: 0 mismatches; plural categories/forms all true; formatting all_match=true.
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-12_localization/run.rb`;
-- `prototype/P-12_localization/dialog.html`;
-- `prototype/P-12_localization/locales/{ru,uk,en}.json`;
-- `prototype/P-12_localization/README.md`.
-
-Планируемые evidence при реальном запуске:
-- `docs/validation/prototype_results/evidence/P-12_localization/<timestamp>_<platform>/result.json`;
-- `display_result.json`;
-- `P-12_localization_annotations.skp`;
-- скриншоты HtmlDialog RU/UK/EN и 3D-аннотаций;
-- отдельные наборы Windows/macOS.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run3_evidence.zip` → `P-12_localization/20261226T212135Z_x64-mswin64_140/{result.json,display_result.json,P-12_localization_annotations.skp}` (9/9 PASS).
+- Скриншот `Снимок экрана 2026-12-26 232213.png` (получен от пользователя): HtmlDialog RU/UK/EN, DOM 42/42 и 3D-аннотации.
+- Лог `Windows_2027_run3.txt`: DOM report и обновление result.json.
 
 ## 9. Findings
 
-- Локальная pure-logic проверка подтверждает корректность алгоритмов валидации, plural-категорий, fallback и форматирования на Ruby 3.2.9; это не подтверждает поведение в SketchUp Ruby/CEF и отображение шрифтов.
-- HTML/CSS/JS используют локальные файлы без внешних сетевых зависимостей; DOM-текст проверяется автоматически, но визуальное качество глифов и переносов требует скриншота.
-- `Sketchup::Text` в прототипе создаётся через `model.entities.add_text` (верхний уровень модели), поскольку надёжность `add_text` внутри `Group#entities` требует фактической проверки; это отражено в плане проверки.
-- Неизвестно, как CEF/SketchUp отобразит NBSP, `²`, кавычки и кириллицу в целевых ОС; требуется реальный запуск.
+- Локализация без внешних библиотек (stdlib `json`/`date`) работает в SketchUp Ruby 3.4.9 на Windows 2027; locale-коды `ru`/`uk`/`en`, fallback, pluralization и форматирование подтверждены.
+- `Sketchup::Text` на верхнем уровне модели корректно сохраняет и восстанавливает RU/UK/EN строки; HtmlDialog/CEF корректно отображает все глифы (включая NBSP, `²`, кириллицу/украинский).
+- Визуальная компоновка аннотаций в 3D требует учёта: текущий шаг 300 мм приводит к перекрытию длинных строк; production-размещение должно вычислять отступы/выноски, но это не дефект шрифтов/локализации.
+- macOS и системная украинская/русская локаль ОС не проверялись (HtmlDialog `locale_probe` показал `en-US`, при этом тексты RU/UK/EN отображались корректно).
 
 ## 10. Status
 
-**Blocked** — pure-logic preflight пройден локально, но целевой запуск в SketchUp Pro 2024+ Windows/macOS (HtmlDialog, Text annotations, save/reopen, визуальный рендер) недоступен.
+**Verified (Windows 2027)** — 9/9 автоматических проверок PASS + визуальный скриншот RU/UK/EN глифов HtmlDialog и 3D-аннотаций; macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений архитектуры нет. **RISK-20** и часть **ARCH-16** остаются **Unverified** для SketchUp/CEF/ОС. Требования `localization.md` (коды `ru`/`uk`/`en`, fallback, pluralization, форматирование) не меняются; только фактические результаты могут уточнить форматтеры/шрифтовые ограничения.
+`RISK-20` и `ARCH-16` для Windows 2027 подтверждены: коды `ru`/`uk`/`en`, fallback, pluralization, форматирование и отображение без внешних зависимостей работают. В production-геометрии аннотаций требуется избегать перекрытия текста (layout/offset), но локализационные контракты `localization.md` не меняются.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Сделать скриншоты HtmlDialog (RU/UK/EN) и `P-12_localization_annotations.skp` с 3D-аннотациями; проверить отсутствие искажений шрифтов.
-3. Сохранить `result.json`, `display_result.json`, SKP и версии окружения (SketchUp/Ruby/CEF/ОС).
-4. Зафиксировать фактические особенности форматирования/отображения; при необходимости согласовать с архитектором уточнения форматтеров без отказа от locale-кодов и fallback.
+1. Учесть в production-размещении текстовых аннотаций расчёт отступов/выносок, чтобы исключить перекрытие длинных RU/UK строк.
+2. Повторить P-12 на macOS с проверкой системной локали и шрифтов.
+3. Зафиксировать `locale_probe`/CEF UA в evidence (уже есть в display_result.json).

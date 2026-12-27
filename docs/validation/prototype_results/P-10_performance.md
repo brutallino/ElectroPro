@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-10_performance/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Verified` |
 
 ## 2. Objective
 
@@ -30,6 +30,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; одинаковые/фиксируемые характеристики CPU, RAM, ОС, версии SketchUp/Ruby/CEF. Результаты Windows и macOS не взаимозаменяемы.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально проверен только синтаксис `prototype/P-10_performance/run.rb` через Ruby 3.0.2p107 (не SketchUp Ruby).
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -59,44 +61,55 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. Ни одна метрика производительности, размера файла или стабильности повторов не получена.
+**Windows 2027 (run2, `Windows_2027_run2`, 2026-12-26T21:04:21Z): 27/27 checks PASS.**
 
-Локальная проверка: `ruby3.0 -c prototype/P-10_performance/run.rb` — синтаксис OK. Это не является измерением производительности SketchUp.
+Все три датасета и 2 повтора выполнены без падений и повреждений файлов; после каждого reopen пройдены проверки количества, UUID (0 missing/duplicate), AttributeDictionary round-trip hash и JSON export/import hash.
+
+- `small_house` (100 devices / 300 segments): build 0.0176 с (403 entities), route rebuild 0.0109 с, JSON 215 531 байт; SKP ~360–361 KB.
+- `large_house` (1000 / 3000): build 0.353 с (4003 entities), rebuild 0.296 с, JSON 2 171 513 байт; SKP ~412 KB.
+- `small_commercial` (5000 / 15000): build 6.280 с (20 003 entities), rebuild 5.785 с, JSON 11 021 495 байт; SKP ~1 258 KB.
+- Save/open SKP: small_house save ~0.164–0.173 с / open ~0.748–0.725 с; large_house 0.178–0.185 / 0.744–0.729 с; small_commercial 0.320–0.335 / 0.972–1.034 с.
+- JSON export/import: generate/parse <0.1 с на малых/средних, small_commercial export generate 0.034–0.042 с, import parse 0.051–0.105 с.
+- AttributeDictionary: запись 20 000 records (40 chunks) 0.1095 с; read/parse small_commercial ~0.156–0.205 с после reopen.
+- Валидация после reopen: 400/4000/20000 expected, 0 missing UUID, 0 duplicate UUID, observed unique = expected.
+- Release budgets: `numeric_budgets: null`, `proposal_required_from_architect: true`; прототип бюджеты не устанавливает.
 
 ## 7. Measurements
 
-Таблица измерений пуста: фактические секунды, байты SKP/JSON, process usage и variation_percent отсутствуют. В `result.json` при реальном запуске будет явно указано `numeric_budgets: null` и необходимость утверждения бюджета архитектором.
+| Dataset | Build, с | Rebuild route, с | Entities | SKP, байт | Save, с (r1/r2) | Open, с (r1/r2) | Attr read, с (r1/r2) | JSON bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| small_house (100/300) | 0.018 | 0.011 | 403 | 359 852 / 361 095 | 0.164 / 0.173 | 0.748 / 0.725 | 0.0027 / 0.0025 | 215 531 |
+| large_house (1000/3000) | 0.353 | 0.296 | 4 003 | 412 322 / 412 323 | 0.178 / 0.185 | 0.744 / 0.729 | 0.0246 / 0.0325 | 2 171 513 |
+| small_commercial (5000/15000) | 6.280 | 5.785 | 20 003 | 1 258 299 / 1 258 297 | 0.335 / 0.320 | 1.034 / 0.972 | 0.2048 / 0.1557 | 11 021 495 |
+
+Разброс между повторами (variation_percent): save 3.7–5.4%, open 2.0–6.2%, JSON generate/parse 0.3–69.5% (максимум на small_commercial JSON import parse из-за GC/единичного выброса; выброс не скрыт). Process usage: `Process.times` user 40.39–58.25 с, system 27.14–27.84 с; max RSS недоступен через Ruby runtime.
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-10_performance/run.rb`;
-- `prototype/P-10_performance/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-10_performance/<timestamp>_<platform>/result.json`;
-- `<dataset>_r<N>.skp`, `<dataset>_r<N>_export.json`;
-- скриншоты/log Ruby Console при ошибках; отдельные прогоны Windows и macOS.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run2_evidence.zip` → `P-10_performance/20261226T210421Z_x64-mswin64_140/`:
+  - `result.json` (27/27 PASS, dataset_results, variation_percent, process_usage, budgets);
+  - `small_house_r{1,2}.skp` + `_export.json`, `large_house_r{1,2}.skp` + `_export.json`, `small_commercial_r{1,2}.skp` + `_export.json`.
+- Лог `Windows_2027_run2.txt` (завершение `P-10 performance results written ...`).
 
 ## 9. Findings
 
-- Сценарий охватывает требуемые датасеты и повторы, не устанавливая численные бюджеты самостоятельно.
-- Остаются непроверенными реальная скорость build/rebuild 15 000 сегментов, поведение больших JSON/атрибутов, размер SKP и стабильность повторов.
-- Очистка модели между датасетами и `purge_unused` требуют проверки на реальном API; код предусматривает сброс рабочей модели, но фактическое поведение неизвестно.
+- На Windows 2027 все три синтетических датасета строятся, сохраняются, повторно открываются и проходят round-trip валидацию; коррупции файлов не обнаружено.
+- Основные затраты: `small_commercial` build 6.28 с и route rebuild 5.79 с; SQLite/JSON/AttributeDictionary операции остаются <0.21 с, save/open SKP <1.1 с. Узкие места — создание/перестройка 20 000 entities и импорт-парсинг 11 MB JSON (единичный выброс variation).
+- `AttributeDictionary` chunking 500 записей выдерживает 20 000 записей (40 chunks) с быстрым чтением (~0.16–0.20 с).
+- Process.times доступен, но max RSS не отдаётся; для production-бюджетов памяти нужен внешний сбор памяти/другой способ (вне Ruby Process.times).
+- Численные release-бюджеты не утверждены (OPEN-06); variation >20% на одном JSON-замере (`small_commercial` import parse 69.5%) требует повторных замеров/анализа GC перед фиксацией бюджета.
+- macOS не проверялась.
 
 ## 10. Status
 
-**Blocked** — скрипт подготовлен, но реальный запуск в SketchUp Pro 2024+ Windows/macOS недоступен.
+**Verified (Windows 2027)** — 27/27 PASS, метрики получены для всех датасетов; release-бюджеты остаются открытым решением архитектора (OPEN-06). macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-19**, **RISK-13**, **RISK-09**, **RISK-01** остаются **Unverified**; **OPEN-06** (численные бюджеты/chunking thresholds) остаётся открытым. Без фактических замеров на обеих платформах менять `testing.md`/`storage_spec.md` нельзя.
+`RISK-19`, `RISK-13`, `RISK-09`, `RISK-01` получили Windows baseline; численные пороги/budgets должны утверждаться архитектором на основании этих метрик и замеров macOS. `testing.md`/`storage_spec.md` не изменялись; `OPEN-06` остаётся открытым.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` без фильтра в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Зафиксировать версии SketchUp/Ruby/ОС/CPU/CEF, `result.json`, файлы SKP/JSON и, при аномалиях, скриншоты/логи.
-3. При необходимости повторить замеры больше 2 раз для оценки стабильности; не скрывать выбросы.
-4. Передать архитектору фактические метрики для утверждения численных release-бюджетов и стратегии chunking/index.
+1. Утвердить архитектурой численные release-бюджеты по Windows baseline и повторить замеры на macOS.
+2. Повторить `small_commercial` с большим числом повторов/после GC-стабилизации для проверки выброса JSON import parse.
+3. Для памяти добавить внешний мониторинг процесса (Ruby max RSS не доступен).

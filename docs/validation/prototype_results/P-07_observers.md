@@ -12,7 +12,7 @@
 | Instructions | `prototype/P-07_geometry_rebuild/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Partially Verified` |
 
 ## 2. Objective
 
@@ -27,6 +27,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; точные версии SketchUp/Ruby/CEF/ОС/CPU.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально выполнена только проверка синтаксиса `prototype/P-07_geometry_rebuild/run.rb` через Ruby 3.0.2p107 (не SketchUp Ruby).
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -53,44 +55,48 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. Observer callbacks, `Group#transform!`, guard-подавление, Undo/Redo и native tools не проверены.
+**Windows 2027 (run2, `Windows_2027_run2`, 2026-12-26T20:59:58Z): 10/10 checks PASS.**
 
-Локальная проверка: `ruby3.0 -c prototype/P-07_geometry_rebuild/run.rb` — синтаксис OK. Это не подтверждает поведение SketchUp API. В ходе статической ревизии удалена неиспользуемая переменная `@last_sub_groups`; функциональная логика не менялась.
+- `ElectroPro_Root` и 5 подгрупп (`Devices`, `Cable_Routes`, `Cable_3D`, `Connections`, `Annotations`) созданы и маркированы.
+- Создано 1 000 сегментов (850 2D + 150 упрощённых 3D); initial build `4.933 с`, 2 306 entity.
+- Guarded incremental rebuild 10 сегментов: 5 suppressed events, 0 unsuppressed; изменены только целевые 10 сущностей, их `geometry_version=2`, non-target `persistent_id` сохранены.
+- Delete subset + Undo/Redo (`Sketchup.undo`/`Sketchup.redo`): удаление, восстановление и повторное удаление — PASS.
+- Симулированные user move/delete без guard: observers зафиксировали 6/8 unsuppressed событий; расхождение обнаружено reconciliation; геометрия не перезаписана автоматически.
+- Полная перестройка 1 000 сегментов: `0.291 с`, 2 130 entity, пользовательская reference-группа сохранена (`persistent_id=58550`), guarded unsuppressed events = 0, suppressed = 2.
+- Итого observer events: 21 (suppressed 7, unsuppressed 14; callbacks onTransactionStart/Commit/Undo/Redo).
+- Save `P-07_geometry_rebuild_test.skp` 469 262 байт за 0.207 с — PASS.
 
 ## 7. Measurements
 
-Время инкрементального/full rebuild, число observer-событий, entity count и размер SKP **не получены**.
+- Initial build 1000 segments: 4.933 с, 2306 entities.
+- Full rebuild 1000 segments: 0.291 с, 2130 entities; user reference preserved.
+- Incremental rebuild 10 segments: 0.0026 с, 5 suppressed/0 unsuppressed events.
+- Observer totals: 21 (7 suppressed, 14 unsuppressed).
+- SKP: 469 262 байт, save 0.207 с.
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-07_geometry_rebuild/run.rb`;
-- `prototype/P-07_geometry_rebuild/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-07_geometry_rebuild/<timestamp>_<platform>/result.json`;
-- `.../P-07_geometry_rebuild_test.skp`;
-- скриншоты Outliner/Ruby Console после ручных native-tools проверок и Undo.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run2_evidence.zip` → `P-07_geometry_rebuild/20261226T205958Z_x64-mswin64_140/{result.json,P-07_geometry_rebuild_test.skp}` (10/10 PASS).
+- Лог `Windows_2027_run2.txt`.
 
 ## 9. Findings
 
-- Сценарий подготовлен, но главные вопросы (observer recursion, native tool event coverage, `Group#transform!`, reconciliation) остаются полностью непроверенными.
-- Ручной сценарий move/delete выполняется через Ruby API с `model.start_operation`; нативная работа Move/Erase/Rotate/Scale должна быть дополнительно проверена вручную, как указано в README.
-- Guard-флаг является только локальным прототипным подавлением; поведение observer-очередей и возможные асинхронные события в реальном SketchUp нужно подтвердить замерами.
+- В SketchUp 2027 observers работают по duck typing: абстрактные `Sketchup::ModelObserver`/`EntitiesObserver` не показывают callback-и в `instance_methods`, но события доставляются, если объект реализует методы.
+- Guard-флаг подавляет собственные события только в рамках синхронного callback; события всё равно приходят в observer и помечаются `suppressed` — это позволяет отделить собственные изменения от пользовательских.
+- Симулированные move/delete через Ruby API обнаруживаются событиями onTransactionStart/Commit/Undo/Redo; reconciliation видит расхождение по UUID, не удаляя данные автоматически.
+- **Не выполнены/не приложены:** ручные native tools (Move/Erase/Rotate/Scale) и Undo на сохранённом SKP, скриншоты Outliner/Ruby Console. Поэтому `Partially Verified`: без native tools нельзя считать RISK-10 закрытым полностью.
+- Не проверены утечки observer-объектов/GC и поведение при загрузке модели без плагина (reconciliation при открытии).
 
 ## 10. Status
 
-**Blocked** — скрипт и README подготовлены, но реальный запуск в SketchUp Pro 2024+ Windows/macOS недоступен.
+**Partially Verified (Windows 2027)** — 10/10 автоматических проверок PASS, но обязательные ручные native-tools проверки и скриншоты не подтверждены. macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-09**, **RISK-10** и часть **RISK-04** остаются **Unverified**. Результаты должны уточнить механизм reconciliation и guards без изменения ADR/Q-24.
+`RISK-09` подтверждён на Windows 2027 (rebuild 1000 сегментов 0.29 с; reference сохранён; guard работает). `RISK-10` подтверждён для скриптовых изменений, но остаётся частично из-за отсутствия native-tools evidence. Guard должен оставаться локальным/синхронным; reconciliation обязательна при загрузке без плагина. ADR/Q-24 не менялись.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Открыть сохранённый SKP и вручную выполнить Move/Erase/Rotate/Scale и Undo для сегментов в `ElectroPro_Root/Cable_Routes` и `Cable_3D`.
-3. Сохранить `result.json`, SKP, скриншоты Outliner/Ruby Console и версии окружения.
-4. Передать архитектору фактические данные по событиям observers и покрытию native tools для проектирования production reconciliation.
+1. Выполнить ручные native Move/Erase/Rotate/Scale + Undo на `P-07_geometry_rebuild_test.skp` и приложить скриншоты Outliner/Console; проверить, какие observer callbacks приходят для каждого инструмента.
+2. Повторить P-07 на macOS; проверить observer dispatch и native tools.
+3. В production предусмотреть reconciliation при открытии модели и защиту от утечек observers.

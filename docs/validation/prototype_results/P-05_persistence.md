@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-05_persistence/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Partially Verified` |
 
 ## 2. Objective
 
@@ -25,6 +25,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; для путей: локальная ФС, кириллица/Unicode, UNC/сетевой путь (Windows), права доступа, Save As и unsaved-модель.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально установлен Ruby 3.2.9 (не SketchUp Ruby); выполнены проверка синтаксиса `prototype/P-05_persistence/run.rb` и pure-Ruby preflight функций `canonical_json`, `write_snapshot`, `atomic_write` на временном каталоге вне репозитория (SketchUp-модель и целевые ОС не использовались).
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -52,52 +54,53 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. Ни один файловый/rename/sync-сценарий не проверен на Windows/macOS и в SketchUp Ruby.
+**Windows 2027 (run2, `Windows_2027_run2`, 2026-12-26T20:59:19Z): 10/10 checks PASS; локальный preflight (Ruby 3.2.9) также PASS.**
 
-Локальная проверка:
-- `ruby -c prototype/P-05_persistence/run.rb` (Ruby 3.2.9) — синтаксис OK;
-- pure-Ruby preflight `canonical_json`: одинаковый hash при разном порядке ключей (true), изменение значимого поля меняет hash (true), sample JSON `{"a":[2,{"x":true,"y":1.5}],"b":1}`, SHA-256 `d4e0442d4e8b7d5bb55bd136b315d3ecbf60eece2533c008ee956b2676f117fa`;
-- `write_snapshot`: первичная запись `manifest.json` + `data/records_r1.json` успешна; инъекция сбоя перед rename манифеста (`fail_before_rename: true`) вернула `ok=false, stage=manifest`, старые `manifest.json` и `records_r1.json` не изменились, скрытых temp-файлов не осталось; retry создал `manifest.json` с revision=3 и новым data-файлом;
-- наблюдение: после сбоя манифеста новый файл `data/records_r2.json` остался в каталоге как orphan (не упомянут в manifest), т.к. `write_snapshot` пишет data раньше manifest и не удаляет его при сбое manifest.
-
-Это не подтверждает поведение SketchUp файловых API, Windows/macOS rename, прав доступа и UNC.
+- Unsaved model: `model.path` пуст, `sidecar_root=nil`; политика «никакого sidecar для несохранённой модели» подтверждена.
+- Canonical JSON hash: независимость от порядка ключей и чувствительность к изменению поля — PASS; SHA-256 `c9ff512b7e08a6ff00ab0968261a95ad7cc79fb7d446090fa14dd16880ca7384` для 10 000 записей.
+- Первичный snapshot: `manifest.json` + `data/records_r1.json` созданы и валидны.
+- Обязательный сбой перед rename manifest (`fail_before_rename: true`): `ok=false, stage=manifest`; старые `manifest.json` и `records_r1.json` не изменились; новый `data/records_r2.json` **удалён** (`cleanup_on_failure.removed=true`), orphan отсутствует; retry создал `records_r3.json`, manifest revision=3, sync state `SYNCED`.
+- Replace существующего destination: atomic temp→rename перезаписывает файл (на NTFS Windows) — PASS; temp-файлы не остаются.
+- Кириллический/Unicode путь `Кириллица_проект_Її_测试/manifest.json`: запись/чтение UTF-8 — PASS.
+- Permission probe: read-only файл (`chmod 0444`): прямой `File.open('w')` получил `Errno::EACCES: Permission denied`; atomic rename поверх read-only файла **успешно заменил** содержимое (`ok=true`, `final_content={"replacement":true}`), т.е. read-only не защищает от atomic replace на Windows; поведение зафиксировано.
+- Файловые операции вне SketchUp Operation: sidecar-запись и manifest сохранились после `Sketchup.undo`; модельный атрибут операции откатился (`inside_operation` → `nil`) — PASS.
+- Sync-state после симулированного перезапуска: `SYNCED`, history `SYNCED → SKP_DIRTY → EXPORTING → SYNC_ERROR → EXPORTING → SYNCED`, revision=3.
 
 ## 7. Measurements
 
-Время generate/parse/hash, записи файлов, размера snapshot и SKP **не получено**. Canonical-правила для float/Unicode остаются черновиком до фактических результатов и утверждения архитектором.
+- JSON 10 000 записей: 1 361 797 байт; generate 0.0101 с; parse 0.0106 с; canonical hash 0.1509 с.
+- Save `Test_Project.skp` 332 333 байт за 0.159 с.
+- Permission probe: direct write blocked (`EACCES`), atomic replace succeeded (NTFS).
+- Локальный preflight Ruby 3.2.9: cleanup orphan подтверждён (`r2` удалён, r1/manifest неизменны, retry r3).
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-05_persistence/run.rb`;
-- `prototype/P-05_persistence/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-05_persistence/<timestamp>_<platform>/result.json`;
-- каталог `.electropro/` с manifest/domain files и тестовыми вариантами;
-- скриншоты/логи UNC, прав доступа и полного перезапуска SketchUp.
-
-Локальный pure-Ruby preflight выполнялся во временном каталоге вне репозитория (`/tmp/opencode/preflight_ruby_out/sidecar`); в репозиторий артефакты не добавлялись. Фактические evidence-файлы SketchUp/Windows/macOS отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run2_evidence.zip`:
+  - `P-05_persistence/20261226T205919Z_x64-mswin64_140/result.json` (10/10 PASS, observations, measurements);
+  - `.../project_a/Test_Project.skp`, `.electropro/{manifest.json,data/records_r1.json,data/records_r3.json,replace_probe.json,sidecar_after_op.json,sync_state_probe.json}`;
+  - `.../readonly_file_probe.json`;
+  - `.../Кириллица_проект_Її_测试/manifest.json`.
+- Локальный preflight P-05 на Ruby 3.2.9 (Linux) подтвердил cleanup-on-failure; не является SketchUp/Windows результатом.
 
 ## 9. Findings
 
-- Скрипт реализует требуемую последовательность temp → validate → rename и инъекцию сбоя до rename; локальный pure-Ruby preflight подтвердил сохранность старого manifest/r1 при сбое, но проверка на реальной ФС Windows/macOS ещё не выполнена.
-- Локальный preflight выявил побочный эффект: при ошибке записи manifest уже записанный новый `data/records_r*.json` остаётся orphan-файлом. Существующий snapshot не повреждён, но при повторных сбоях возможно накопление неиспользуемых файлов; в production/spec нужно предусмотреть очистку/GC или иной порядок staging. Это замечание к прототипу, а не подтверждённое ограничение SketchUp API.
-- Canonical JSON черновик покрывает детерминированный порядок ключей и SHA-256, но правила чисел/Float и нестабильных timestamp требуют утверждения архитектором после P-05/P-10.
-- Поведение `File.rename` при существующем destination на Windows и работа с UNC/сетевыми дисками остаются непроверенными.
-- Вопрос отслеживания сохранения SKP (`saved_at`, Save As) частично относится к RISK-17 и в этом прототипе не даёт окончательного ответа.
+- Локальный и Windows-прогоны подтверждают атомарную схему temp→validate→rename и очистку orphan data-файла при сбое manifest; старый snapshot не повреждается, retry достигает `SYNCED`.
+- На Windows 2027 `File.rename`/atomic replace заменяет read-only файл, если у процесса есть права на директорию; `chmod`-read-only не является защитой от atomic replace. Для production нужен явный контроль прав/политики overwrite.
+- Кириллица/Unicode в пути работает; UTF-8 JSON стабилен.
+- `File.rename` при существующем destination на NTFS Windows работает; на macOS это ещё не проверено.
+- **Не выполнены вручную:** UNC/сетевой путь (`ELECTROPRO_P05_UNC_PATH`), полный перезапуск SketchUp с чтением `.electropro`, проверка macOS/прав/macOS sandbox. Поэтому `Partially Verified`.
+- `saved_at`/save observers и `model.path` при Save As не проверялись в этом прототипе (RISK-17).
 
 ## 10. Status
 
-**Blocked** — скрипт подготовлен, но реальный запуск в SketchUp Pro 2024+ Windows/macOS недоступен.
+**Partially Verified (Windows 2027)** — 10/10 автоматических проверок PASS, но ручные UNC/полный restart и macOS не выполнены. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-11**, **RISK-12**, **RISK-13** и часть **RISK-17** остаются **Unverified**; затронуты **OPEN-05** и **OPEN-06** (canonical rules) без изменения ADR/Q-13–Q-15/Q-25.
+`RISK-11`/`RISK-12` на Windows 2027 подтверждены в локальной NTFS-области (atomic temp→rename, cleanup, Cyrillic, unsaved policy); `RISK-13` подтверждён по JSON performance; `RISK-11` остаётся частично из-за UNC/macOS. `storage_spec.md` не менялся; canonical rules и overwrite-политика требуют утверждения архитектора (OPEN-05/OPEN-06).
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Дополнительно выполнить ручные проверки UNC, прав доступа, замены существующего файла и полного перезапуска SketchUp.
-3. Сохранить `result.json`, `.electropro`-файлы, логи/скриншоты и версии окружения.
-4. Передать архитектору черновик canonical JSON и фактические ограничения ФС для утверждения правил хеширования и атомарной записи.
+1. Выполнить ручные P-05 проверки: UNC/сетевой путь Windows (`ELECTROPRO_P05_UNC_PATH`), полный перезапуск SketchUp с тем же проектом, macOS права/кириллица/rename.
+2. Учесть в политике overwrite, что atomic rename на Windows может заменять read-only файл при наличии прав на директорию.
+3. Утвердить canonical JSON/SHA-256 правила и chunking/size thresholds; добавить тест `saved_at`/save observers в отдельном прототипе.

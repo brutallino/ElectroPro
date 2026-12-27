@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-04_identity/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Verified` |
 
 ## 2. Objective
 
@@ -25,6 +25,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; точные версии SketchUp/Ruby/ОС/CPU.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально проверен только синтаксис `run.rb` и `scan_duplicates.rb` через Ruby 3.0.2p107.
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -48,45 +50,47 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. Поведение `persistent_id`, `model.guid`, `instance_path` и copy/paste не проверено.
+**Windows 2027 (run4, `Windows_2027_run4`, 2026-12-26T21:37:53Z): 7/7 checks PASS; ручной copy/paste scan PASS.**
 
-Локальная проверка: `ruby3.0 -c prototype/P-04_identity/run.rb` и `ruby3.0 -c prototype/P-04_identity/scan_duplicates.rb` — синтаксис OK. Это не является проверкой API.
+- Создано 5 `ComponentDefinition` и 1 000 `ComponentInstance`, включая 2 вложенных экземпляра в `P04_Root/P04_Nested`.
+- Save в `P-04_identity_test.skp` (405 451 байт) и reopen: `persistent_id` lookup — 1000/1000 найдено за 0.0979 с, unresolved=0, duplicate_uuids=0; `observed_count=1000`.
+- Nested `instance_path`: найдено 2 вложенных экземпляра с path `["P04_Root","P04_Nested"]`.
+- Доменный UUID сохранён независимо от `persistent_id` (1000 уникальных persistent_id).
+- Save As в `P-04_identity_save_as.skp` (405 669 байт, 0.171 с): после reopen 1000 экземпляров, 0 дублей UUID; guid изменился: `c2a0e202-...` (исходная) → `92d574c4-...` (после reopen) → `6318a1c1-...` (после Save As).
+- Автоматический duplicate-probe: дублирование UUID-атрибута существующей сущности обнаружено сканером (1 группа дублей, count=2, persistent_ids `[69187, 69188]`); атрибут восстановлен после проверки.
+- Delete + Undo: сущность восстановлена, UUID и `persistent_id` (`69187`) сохранены; использован синхронный `Sketchup.undo`.
+- **Ручной copy/paste (run4):** в `P-04_identity_test.skp` вставлена копия `P04_Root`; `scan_duplicates.json`: `entity_count=2000`, `duplicate_count=1000` (все 1000 дочерних UUID продублированы, включая вложенные), что подтверждает обнаружение дублей при копировании группы.
 
 ## 7. Measurements
 
-Время поиска 1 000 ссылок и другие runtime-метрики **не получены**.
+- create 1000 instances: 1.692 с; save: 0.185 с (405 451 байт); reopen: 0.681 с; `persistent_id` lookup 1000: 0.0979 с; Save As: 0.1706 с (405 669 байт).
+- Ручной scan: 2000 сущностей, 1000 duplicate групп; вложенные экземпляры имеют оба пути (оригинал и копия).
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-04_identity/run.rb`;
-- `prototype/P-04_identity/scan_duplicates.rb`;
-- `prototype/P-04_identity/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-04_identity/<timestamp>_<platform>/result.json`;
-- `.../P-04_identity_test.skp`;
-- `.../manual_copy_paste_scan.json` после ручного copy/paste и запуска `scan_duplicates.rb`.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run4_evidence.zip`:
+  - `P-04_identity/20261226T213753Z_x64-mswin64_140/{result.json,P-04_identity_test.skp,P-04_identity_save_as.skp}`;
+  - `P-04_identity/20261226T214002Z_x64-mswin64_140/scan_duplicates.json` (ручной copy/paste).
+- Архивы run2/run3 содержат исторические прогоны; run4 — финальный.
 
 ## 9. Findings
 
-- Скрипт разделяет автоматическую проверку дублей и ручной copy/paste сценарий; отдельный `scan_duplicates.rb` предназначен для запуска на сохранённом SKP после ручной вставки.
-- Неподтверждённым остаётся главный вопрос: сохраняется ли `persistent_id` и разрешается ли `instance_path` после save/reopen/Save As в SketchUp 2024+.
-- Поведение `model.guid` при Save As неизвестно; код только фиксирует фактические значения, не делает выводов заранее.
+- На Windows 2027 `persistent_id` стабилен после Save/reopen и Undo; `find_entity_by_persistent_id` работает и достаточен по скорости на 1 000 сущностей (~0.1 с). `persistent_id` нельзя использовать как доменную идентичность (UUID хранится в атрибутах).
+- `model.guid` **меняется** после reopen и после Save As; его нельзя использовать как стабильный идентификатор проекта; фиксировать `project_uuid` в атрибутах/JSON.
+- `Sketchup.open_file` в 2027 при повторном открытии активной модели/без закрытия текущей вкладки возвращал `false`/давал 0-байтные файлы; рабочий паттерн: `model.close(true)` + `model.save` + `open_file(path, with_status: true, show_version_warning_dialog: false)` (возвращает 0 = успех).
+- Copy/paste группы `P04_Root` **копирует атрибуты UUID** на все вложенные экземпляры, создавая 1000 дублей; сканер обнаруживает 100% дублей. Это подтверждает необходимость explicit reconciliation/команды «принять копию как новый объект» без автоматического удаления.
+- Внутри одной операции `add_group` в модели, открытой после reopen, в одном из прогонов не сохранилась после commit (поведение SketchUp 2027/Ruby 3.4.9, требует отдельного исследования); duplicate-probe переведён на существующую сущность.
 
 ## 10. Status
 
-**Blocked** — скрипты подготовлены, но целевая среда SketchUp Pro 2024+ Windows/macOS недоступна.
+**Verified (Windows 2027)** — 7/7 автоматических проверок и ручной copy/paste scan PASS. macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-05**, **RISK-06** и часть **RISK-17** остаются **Unverified**. Требования `geometry_spec.md` (UUID — идентичность, `persistent_id` — геометрическая ссылка) не меняются; результаты должны уточнить стратегию индексации и обработки дублей.
+`RISK-05`, `RISK-06` и часть `RISK-17` для Windows 2027 подтверждены: UUID + `persistent_id` + `instance_path` работают, но `model.guid` нестабилен, а copy/paste создаёт массовые дубли UUID. Реализовать detection/reconciliation и не полагаться на `model.guid`/имя; production-политика дублей требует решения архитектора. Требования `geometry_spec.md` не изменялись.
 
 ## 12. Recommendation
 
-1. Выполнить `run.rb` в новой пустой модели SketchUp Pro 2024+ на Windows и macOS.
-2. Открыть сохранённый `P-04_identity_test.skp`, вставить скопированный `P04_Root`, выполнить `scan_duplicates.rb`.
-3. Сохранить `result.json`, `manual_copy_paste_scan.json`, скриншоты и версии окружения.
-4. По фактическим результатам решить, нужна ли собственная индексация `persistent_id` и каков безопасный UX/алгоритм для дублей UUID (согласовать с архитектором).
+1. Зафиксировать в production-алгоритме: `project_uuid` не из `model.guid`; при copy/paste — скан дублей, запрет автоматического удаления, явная команда пользователю.
+2. Проверить поведение `add_group` после reopen/Save As в отдельном минимальном тесте (возможный баг SketchUp 2027).
+3. Повторить P-04 на macOS.

@@ -1,0 +1,30 @@
+{
+  "app": {
+    "name": "ElectroPro"
+  },
+  "menu": {
+    "extensions": "Extensions",
+    "open": "Open ElectroPro",
+    "open_tooltip": "Open ElectroPro UI"
+  },
+  "toolbar": {
+    "name": "ElectroPro"
+  },
+  "ui": {
+    "dialog": {
+      "title": "ElectroPro",
+      "subtitle": "Phase 1 UI skeleton",
+      "project": "Project",
+      "spatial": "Spatial",
+      "selection": "Selection",
+      "no_project": "No project loaded",
+      "status": "UI skeleton ready"
+    }
+  },
+  "items": {
+    "count": {
+      "one": "{count} item",
+      "other": "{count} items"
+    }
+  }
+}

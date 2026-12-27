@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-09_components/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Partially Verified` |
 
 ## 2. Objective
 
@@ -25,6 +25,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; встроенный Ruby, точные версии SketchUp/Ruby/ОС/CPU.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально проверен синтаксис `run.rb` и `scan_duplicates.rb` через Ruby 3.0.2p107 (не SketchUp Ruby).
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -52,46 +54,53 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. `make_unique`, `purge_unused`, вложенные transform, Save As и копирование определений не проверены.
+**Windows 2027 (run2, `Windows_2027_run2`, 2026-12-26T21:02:05Z): 12/12 checks PASS.**
 
-Локальная проверка: `ruby3.0 -c prototype/P-09_components/run.rb` и `ruby3.0 -c prototype/P-09_components/scan_duplicates.rb` — синтаксис OK. Это не подтверждает поведение SketchUp API.
+- 5 определений и 1 000 экземпляров (960 прямых + 20 assembly-групп × 2 вложенных) созданы; 1000 уникальных UUID экземпляров; определения не содержат `entity_uuid`/`project_uuid`.
+- Snapshot-атрибуты экземпляров и `template_key` определений присутствуют; nested transforms 40/40 без расхождений (`max_error_mm=0.0`).
+- Initial save: 413 104 байта за 0.186 с; reopen: 0.726 с; после reopen 1000 instances, 1000 уникальных UUID, 5 определений; nested transforms 0 ошибок.
+- Изменение общего `ComponentDefinition` in-place: геометрия определения 3→4 entities, все 200 общих экземпляров видят изменение геометрии; snapshot-атрибуты автоматически не изменились; явная команда изменила snapshot только выбранного экземпляра (version 2).
+- `make_unique`: target получил новое определение `..._probe#1`, sibling остался на старом; UUID/snapshot/transform сохранены (`origin delta=0.0`).
+- `purge_unused`: orphan определение удалено (`orphan_removed=true`), используемые ссылки не сломаны (0 broken).
+- Save As: `P-09_catalog_components_save_as.skp` 271 343 байта за 0.162 с; после reopen 1000 instances, 1000 уникальных UUID, nested transforms max error 0.0.
+- Автоматический duplicate-detector: simulated clone с копированием атрибутов обнаружен (1 duplicate group, count=2).
+- **Ручной copy/paste scan (run2):** `manual_copy_paste_scan.json` на свежем `P-09_catalog_components.skp`: `instance_count=1000`, `unique_uuid_count=1000`, `duplicate_group_count=0`. Т.е. ручная вставка либо не создала дубль атрибутов, либо не была фактически выполнена; подтвердить ручной copy/paste дублей не удалось.
+- **Не выполнены/не приложены:** Save As через меню SketchUp, визуальная проверка общего Definition/скриншоты Outliner.
 
 ## 7. Measurements
 
-Время создания определений/экземпляров, save/reopen/Save As и размер SKP **не получены**.
+- definitions: 5 за 0.0106 с; instances: 1000 за 4.248 с.
+- Initial save: 413 104 байта, 0.186 с; initial open: 0.726 с.
+- Save As: 271 343 байта, 0.162 с; nested max error 0.0 (initial/after reopen/after Save As).
+- Catalog mutation: shared instances before/after = 200/200; definition geometry 3→4; snapshot remained 1 until explicit command.
+- Make unique: original definition `P09_Definition_00_catalog_v2_probe` → target `P09_Definition_00_catalog_v2_probe#1`; UUID preserved, snapshot preserved, transform delta 0.0.
+- Purge: orphan removed true, broken links 0.
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-09_components/run.rb`;
-- `prototype/P-09_components/scan_duplicates.rb`;
-- `prototype/P-09_components/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-09_components/<timestamp>_<platform>/result.json`;
-- `P-09_catalog_components.skp`, `P-09_catalog_components_save_as.skp`;
-- `manual_copy_paste_scan.json`;
-- скриншоты Outliner/компонентов и Ruby Console.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run2_evidence.zip`:
+  - `P-09_components/20261226T210205Z_x64-mswin64_140/{result.json,P-09_catalog_components.skp,P-09_catalog_components_save_as.skp}` (12/12 PASS);
+  - `P-09_components/20261226T210356Z_x64-mswin64_140/manual_copy_paste_scan.json` (1000 instances, 0 duplicates).
+- Скриншоты/меню Save As не приложены.
 
 ## 9. Findings
 
-- В прототип явно заложена проверка потенциально важного ограничения: изменение общего `ComponentDefinition` in-place меняет геометрию всех ссылающихся экземпляров; при этом snapshot-атрибуты экземпляра не должны меняться автоматически. Фактическое поведение требует подтверждения и влияет на политику неизменяемых версий определений.
-- Неподтверждёнными остаются сохранение UUID/snapshot при `make_unique`/Save As/copy-paste и поведение вложенных transform после reopen.
-- Автоматическая имитация клона покрывает обнаружение дублей, но ручной copy/paste через системный буфер SketchUp всё равно обязателен.
+- Разделение Definition/Instance, UUID, snapshot-атрибуты, `make_unique`, `purge_unused`, Save As и nested transforms в SketchUp Pro 2027 работают по проверенным сценариям.
+- **Подтверждено ограничение API:** изменение общего `ComponentDefinition` in-place визуально меняет геометрию всех 200 ссылающихся экземпляров, даже если snapshot-атрибуты экземпляра не меняются автоматически. Для ADR-017/Q-03/Q-20 нужна политика неизменяемых версий каталога/определений: обновление каталога должно создавать новое определение, а не менять существующее in-place. Требуется решение архитектора.
+- Автоматический клон с копированием атрибутов обнаруживается сканером (duplicate count=2); ручной copy/paste scan в run2 показал 0 дублей на 1000 экземплярах, поэтому ручное поведение системного буфера SketchUp не подтверждено (в отличие от P-04, где ручная вставка `P04_Root` дала 1000 дублей).
+- `purge_unused` возвращает DefinitionList и корректно удаляет orphan; `make_unique` сохраняет UUID/snapshot/transform.
+- `Sketchup.open_file`/Save As в 2027 требуют закрытия текущей модели и версионной сигнатуры (подтверждено и в P-09: open_result=0, файлы ненулевые).
 
 ## 10. Status
 
-**Blocked** — скрипты подготовлены, но реальный запуск в SketchUp Pro 2024+ Windows/macOS недоступен.
+**Partially Verified (Windows 2027)** — 12/12 автоматических проверок PASS, но ручной copy/paste дублей не подтверждён (0 дублей) и не выполнена ручная проверка Save As через меню/визуальная проверка; macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-16** и часть **RISK-08** остаются **Unverified**. Требования ADR-017/Q-03/Q-20 (разделение Definition/CatalogItem/Instance, snapshot без автоматического изменения) не пересматриваются; фактические ограничения общей `ComponentDefinition` должны быть учтены архитектором при проектировании каталога.
+`RISK-16` и часть `RISK-08` подтверждены для автоматических сценариев Windows 2027. Критичное архитектурное следствие: общая `ComponentDefinition` in-place мутирует все экземпляры — нужна стратегия иммутабельных версий определений каталога (новый Definition на версию, snapshot на Instance), согласованная с архитектором. ADR-017/Q-03/Q-20 не изменялись.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Выполнить ручной copy/paste экземпляра в `P-09_catalog_components.skp` и запустить `scan_duplicates.rb`.
-3. Сохранить `result.json`, оба SKP, `manual_copy_paste_scan.json`, скриншоты и версии окружения.
-4. Обсудить с архитектором стратегию иммутабельных версий определений, если реальное поведение общего Definition подтвердит визуальное изменение всех экземпляров.
+1. Выполнить ручной copy/paste экземпляра в `P-09_catalog_components.skp` (с подтверждённым увеличением count до 1001 в Outliner) и `scan_duplicates.rb`; отдельно проверить Save As через меню.
+2. Согласовать политику иммутабельных версий `ComponentDefinition`/каталога с архитектором.
+3. Повторить P-09 на macOS.

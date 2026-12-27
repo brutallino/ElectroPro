@@ -1,0 +1,32 @@
+{
+  "app": {
+    "name": "ElectroPro"
+  },
+  "menu": {
+    "extensions": "Розширення",
+    "open": "Відкрити ElectroPro",
+    "open_tooltip": "Відкрити інтерфейс ElectroPro"
+  },
+  "toolbar": {
+    "name": "ElectroPro"
+  },
+  "ui": {
+    "dialog": {
+      "title": "ElectroPro",
+      "subtitle": "Каркас інтерфейсу Phase 1",
+      "project": "Проєкт",
+      "spatial": "Простір",
+      "selection": "Вибір",
+      "no_project": "Проєкт не завантажено",
+      "status": "Каркас інтерфейсу готовий"
+    }
+  },
+  "items": {
+    "count": {
+      "one": "{count} елемент",
+      "few": "{count} елементи",
+      "many": "{count} елементів",
+      "other": "{count} елемента"
+    }
+  }
+}

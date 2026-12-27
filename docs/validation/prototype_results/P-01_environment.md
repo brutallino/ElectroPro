@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-01_environment/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Partially Verified` |
 
 ## 2. Objective
 
@@ -31,6 +31,8 @@
 - Linux x86_64 (Ubuntu-среда агента), **SketchUp Pro отсутствует**, GUI-сессия SketchUp и CEF недоступны;
 - Ruby не был в PATH; для локальной статической проверки синтаксиса и pure-Ruby логики использовался извлечённый Ruby 3.0.2p107 из системных пакетов Ubuntu (`/tmp/opencode/ruby_pkgs/root`), **не** встроенный Ruby SketchUp;
 - Node.js v18.20.8 и Python 3.10.12 использованы только для проверки JS/JSON/pure-файлов.
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -55,53 +57,47 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**: в среде нет SketchUp Pro 2024+ на Windows/macOS, нет SketchUp GUI/CEF и встроенного Ruby. Ни один из шагов 1–9 не подтверждён на целевой платформе.
+**Windows 2027 (run2, `Windows_2027_run2`):**
+- `environment_probe.rb`: 3/3 checks PASS; `environment.json` и `result.json` записаны (2026-12-26T20:51:17Z).
+- Среда: SketchUp Pro `27.0.267` (`version_number=2700000267`, `is_pro=true`), Ruby `3.4.9` patchlevel 82 (`+PRISM [x64-mswin64_140]`), `RUBY_PLATFORM=x64-mswin64_140`, ОС `Windows mswin64_140`, arch `x64`; CEF UA `Chrome/149.0.7827.156` (получен из P-12/P-08 HtmlDialog, Ruby API CEF-версию не отдаёт).
+- stdlib доступны: `json`, `digest`, `fileutils`, `tempfile`, `csv`, `set`, `time`, `zlib`, `rbconfig`.
+- API present: `register_extension`, `open_file`, `send_action`, `html_dialog`, `start/commit/abort_operation`, `model.save`, `model.guid`, `find_entity_by_persistent_id`, `model.raytest`, `definitions.purge_unused`.
+- Расширение P-01 загружено после переустановки; в логе `Windows_2027_run2.txt` зафиксированы **6 успешных** JS self-test reports (`result: passed`, `dispatch_delta: 2`, `handler_registration_count: 1`, RU/UK/EN/SketchUp/Ruby/UA) без timeout. Первый запуск run1 имел дефект ack (`request_id` отсутствовал), исправлен и перепроверен в run2.
 
-Локальные статические проверки (не являются проверкой SketchUp API):
-- `ruby3.0 -c` для `environment_probe.rb`, `extension/electropro_prototype_p01.rb`, `extension/electropro_prototype_p01/main.rb` — синтаксис OK;
-- `node --check` для извлечённого `<script>` из `dialog.html` — синтаксис OK;
-- `icon.png` и `dialog.html` присутствуют в каталоге расширения.
+**Не подтверждено evidence:** скриншоты Extension Manager, меню/toolbar, диалога P-01 и отдельный протокол закрытия/повторного открытия диалога 3–5 раз и полного перезапуска SketchUp с повторным запуском self-test не приложены к архиву. Поэтому статус — `Partially Verified`.
 
 ## 7. Measurements
 
-Измерения SketchUp, Ruby runtime, CEF, загрузки расширения и payload на целевых платформах **не получены**. Численные выводы и performance-бюджеты не устанавливаются.
-
-Статические артефакты: см. список файлов в разделе Evidence; локально проверен только синтаксис.
+- SketchUp Pro `27.0.267`; Ruby `3.4.9` (`+PRISM [x64-mswin64_140]`, patchlevel 82); CEF UA Chrome `149.0.7827.156`; Windows `mswin64_140` / x64.
+- Время/параметры self-test не являются performance-замером; зафиксированы только факт успешного обмена и счётчики dispatch/handler (`2`/`1` на self-test).
+- Точная сборка/версия Windows и модель CPU в `environment.json` не сохранены (Ruby API отдал только `mswin64_140`/`x64`); это ограничение evidence.
 
 ## 8. Evidence
 
-Подготовленные артефакты:
-- `prototype/P-01_environment/environment_probe.rb`;
-- `prototype/P-01_environment/extension/electropro_prototype_p01.rb`;
-- `prototype/P-01_environment/extension/electropro_prototype_p01/{main.rb,dialog.html,icon.png}`;
-- `prototype/P-01_environment/README.md`.
-
-Планируемые evidence при реальном запуске:
-- `docs/validation/prototype_results/evidence/P-01_environment/<timestamp>_<platform>/environment.json`;
-- `docs/validation/prototype_results/evidence/P-01_environment/<timestamp>_<platform>/result.json`;
-- скриншоты Extension Manager, меню/toolbar, открытого HtmlDialog с RU/UK/EN текстом и Ruby Console;
-- отдельные наборы для Windows и macOS.
-
-Фактически реальные evidence-файлы отсутствуют из-за блокировки.
+- Архив: `ElectroPro_Windows_2027_run2_evidence.zip` (получен от пользователя).
+- `P-01_environment/20261226T205117Z_x64-mswin64_140/{environment.json,result.json}`.
+- Консольный лог `Windows_2027_run2.txt` с 6 строками `[ElectroPro P-01] JS report ... "result":"passed"`.
+- Инструкция: `docs/validation/sketchup_pro_2027_windows_check.md` (разделы 3, 8, 8.5).
+- Скриншоты P-01 в evidence-архиве отсутствуют.
 
 ## 9. Findings
 
-- Подготовлен минимальный изолированный harness для проверки окружения и загрузки расширения; production-классов ElectroPro нет.
-- Проверка CEF-версии ограничена: стабильного Ruby API для получения версии CEF нет, предусмотрена ручная фиксация через `ELECTROPRO_CEF_VERSION`; это надо подтвердить на реальной машине.
-- Фактическое поведение `UI::HtmlDialog`, Extension Manager и повторной регистрации callback остаётся **непроверенным** до запуска на Windows/macOS.
-- Наличие stdlib в SketchUp Ruby не подтверждено; локальный Ruby 3.0.2 не доказывает состав встроенного Ruby SketchUp.
+- В SketchUp Pro 2027 на Windows расширение загружается, `UI::HtmlDialog` и двунаправленный Unicode-обмен Ruby ↔ JS работают; timeout в run1 был вызван дефектом прототипа (`p01_report_acked` без `request_id`), а не API.
+- `Sketchup::Model#open_file` в 2027 MDI: обычный вызов без закрытия текущей вкладки/устаревшая сигнатура давали `false`/0-байтные Save As; версионная сигнатура `open_file(path, with_status: true, show_version_warning_dialog: false)` после `model.close(true)` стабильно возвращает `LOAD_STATUS_SUCCESS` (0) и корректно открывает файл (подтверждено P-02/P-04/P-06/P-09/P-10/P-12).
+- CEF-версия недоступна через стабильный Ruby API; фиксировать её нужно вручную/через `navigator.userAgent` (в P-08/P-12 зафиксировано `Chrome/149.0.7827.156`).
+- `Sketchup.register_extension` и `SketchupExtension` доступны; production-классов в прототипе нет.
+- macOS, скриншоты UI и полный цикл перезапуска не проверены.
 
 ## 10. Status
 
-**Blocked** — скрипты и инструкция подготовлены, но целевая среда SketchUp Pro 2024+ (Windows/macOS) недоступна; реальные результаты отсутствуют.
+**Partially Verified (Windows 2027)** — `environment_probe` 3/3 PASS и self-test 6/6 passed по логу; визуальные/UI/restart-шаги и macOS не подтверждены evidence. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых архитектурных изменений нет. Риски **RISK-18** и **RISK-20 (частично)** остаются **Unverified**. Нельзя менять ADR или начинать Phase 1 на основании статической подготовки.
+Подтвержденных архитектурных изменений нет. Для Windows 2027 подтверждены доступность stdlib и базового HtmlDialog/Ruby-обмена; `RISK-18` и `RISK-20` на Windows закрыты частично/с ограничениями, на macOS остаются **Unverified**. Политику хранения/локализации не менять до решения по visual/manual и macOS.
 
 ## 12. Recommendation
 
-1. Выполнить шаги `prototype/P-01_environment/README.md` на SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Сохранить `environment.json`, `result.json`, скриншоты и точные версии SketchUp/Ruby/CEF/ОС/CPU в указанный evidence-каталог.
-3. Отдельно зафиксировать результат загрузки расширения после полного перезапуска и поведение при повторном закрытии/открытии диалога.
-4. Вернуться к оценке RISK-18/RISK-20 и Phase 1 readiness только после получения фактических результатов на обеих платформах.
+1. Дособрать скриншоты P-01 (Extension Manager, меню/toolbar, диалог с RU/UK/EN, Ruby Console) и зафиксировать полный перезапуск SketchUp с self-test.
+2. Повторить P-01 на macOS с отдельным evidence-набором и зафиксировать CEF/версию ОС/CPU.
+3. Не считать `Verified` для packaging до подтверждения visual/restart-шагов на обеих платформах.

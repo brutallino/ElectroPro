@@ -62,10 +62,12 @@ Unit tests without SketchUp **не подтверждают** корректно
 
 ## 4. Compatibility matrix и CI
 
-Целевая матрица:
+Целевая матрица (platform commitments не изменены):
 - Windows: SketchUp Pro 2024 (minimum) и актуальная поддерживаемая версия.
 - macOS: SketchUp Pro 2024 (minimum) и актуальная поддерживаемая версия.
 - Фиксировать конкретные версии SketchUp/Ruby/CEF в отчётах о тестировании.
+
+**Временная область разработки (D-P1-01, 2026-12-27):** Owner-approved `OWNER-APPROVED ARCHITECTURAL / PHASE SCOPE DECISIONS — 2026-12-27` устанавливает temporary development baseline: Windows x64, SketchUp Pro 2027 `27.0.267`, Ruby `3.4.9`. macOS остаётся target platform, но **UNVERIFIED**; Windows SketchUp 2024/2025/2026 также **UNVERIFIED**. Нет compatibility/production-support claims для unverified platforms; отдельная platform validation требуется до support claims. Это temporary development scope restriction, не permanent platform-commitment change; D-P1-08 module/production/platform gates сохраняются. **Phase 1 has NOT started; эти decisions не являются unconditional Phase 1 authorization.**
 
 CI:
 - static analysis/lint/архитектурные проверки зависимостей (для Ruby/JS);
@@ -84,9 +86,9 @@ CI:
 - Нет необработанных Ruby exceptions в стандартных сценариях; ошибки соответствуют каталогу.
 - Все locale keys/placeholders/plural forms присутствуют для ru/uk/en.
 - Critical/High риски SketchUp API подтверждены прототипами или имеют принятый fallback.
-- Выполнены критические API/bridge/E2E тесты на Windows и macOS; unit tests не считаются доказательством SketchUp API.
+- Выполнены критические API/bridge/E2E тесты на Windows и macOS для claimed platforms; unit tests не считаются доказательством SketchUp API. Temporary Windows-only development baseline D-P1-01 не отменяет macOS/Windows 2024/2025/2026 validation до production/platform-support claims; M-01/P-01 и M-03/P-05 required before corresponding implementation sign-offs (D-P1-03), не считать passed без выполнения/ревью.
 
-Численные performance-бюджеты будут установлены по результатам P-02/P-05/P-10/P-11 и согласованы до Phase 1/релизных gates; до этого performance-критерии считаются не установленными (not verified).
+**Performance methodology/budgets (D-P1-07, 2026-12-27):** методика бенчмарков и подход к reference environments утверждены 2026-12-27; representative workloads и repeatable measurements обязательны. Численные performance-бюджеты отложены до сбора benchmark evidence (включая ≥5 repeats, external RSS/memory, environment capture и reference-platform data); не изобретать numeric budgets и не считать performance gates passed. До утверждения бюджетов по evidence performance-критерии остаются not verified; отложенные численные бюджеты не отменяют methodology и production/release gates.
 
 ## 6. Связь рисков RISK-01…RISK-20 с прототипами
 

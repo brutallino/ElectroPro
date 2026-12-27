@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-06_geometry/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Verified` |
 
 ## 2. Objective
 
@@ -25,6 +25,8 @@
 Требуемая среда: SketchUp Pro 2024+ Windows/macOS отдельно; точные версии SketchUp/Ruby/ОС/CPU.
 
 Фактическая среда: Linux x86_64 без SketchUp Pro; Ruby SketchUp недоступен. Локально выполнена только проверка синтаксиса `prototype/P-06_geometry/run.rb` через Ruby 3.0.2p107.
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -46,44 +48,46 @@
 
 ## 6. Actual Results
 
-Реальный запуск в SketchUp **не выполнялся**. Точность конвертации, raycast, нормали, `instance_path` и поведение `Transformation` не проверены.
+**Windows 2027 (run4, `Windows_2027_run4`, 2026-12-26T21:38:14Z): 7/7 checks PASS; run2/run3 выявили дефекты прототипа, исправлены.**
 
-Локальная проверка: `ruby3.0 -c prototype/P-06_geometry/run.rb` — синтаксис OK. Это не подтверждает геометрические API SketchUp.
+- Units round-trip 1 000 координат: максимальная ошибка `1.455e-11 мм` (допуск 0.01 мм) — PASS.
+- Raycast top-level floor/wall/ceiling: попадания в `(5000,5000,0)`, `(5000,0,2000)`, `(5000,5000,3000)` мм; нормали `[0,0,1]`, `[0,-1,0]`, `[0,0,-1]`; dot=1.0 — PASS.
+- Raycast nested group: path `[Sketchup::Group, Sketchup::Face]`, hit `(5000,5000,2000)`, normal `[0,-1,0]`, dot=1.0 — PASS.
+- 1000 placements: 1000 объектов, максимальная ошибка позиции `0.0 мм`, ориентация `min_normal_dot=1.0`, время `1.599 с` (1.599 мс/объект), ошибок placement нет.
+- Mirrored/scaled `Transformation`: origin `(100,100,100)` мм, x-axis `[-1,0,0]`, determinant negative (`true`) — зафиксировано.
+- Save `P-06_geometry_test.skp` 385 753 байт за 0.173 с — PASS.
+- Дефекты run2/run3: `Geom::Vector3d#*` в SketchUp — cross product, не scalar multiply; исправлено на явное `Geom::Vector3d.new(normal.x * offset, ...)`; в run4 все placements PASS.
 
 ## 7. Measurements
 
-Фактическая максимальная ошибка (мм), dot-нормали, время размещения 1 000 компонентов и размер SKP **не получены**.
+- Max coordinate conversion error: `1.455e-11 мм` (3000 samples).
+- Placements: 1000, max position error `0.0 мм`, min normal dot `1.0`, 1.599 с, 1.599 мс/placement.
+- Raycast dot=1.0 для всех 4 поверхностей; nested path `[Sketchup::Group, Sketchup::Face]`.
+- SKP: 385 753 байт; save 0.173 с.
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-06_geometry/run.rb`;
-- `prototype/P-06_geometry/README.md`.
-
-Планируемые evidence:
-- `docs/validation/prototype_results/evidence/P-06_geometry/<timestamp>_<platform>/result.json`;
-- тестовый SKP с полом/стеной/потолком и 1 000 размещённых компонентов;
-- скриншоты/логи Ruby Console при ошибках.
-
-Фактические evidence-файлы отсутствуют из-за блокировки.
+- `ElectroPro_Windows_2027_run4_evidence.zip` → `P-06_geometry/20261226T213814Z_x64-mswin64_140/{result.json,P-06_geometry_test.skp}` (7/7 PASS).
+- Исторические run2/run3 архивы содержат failed checks по ошибке прототипа; после исправления run4 является итоговым.
 
 ## 9. Findings
 
-- Подготовленный сценарий покрывает требуемые геометрические проверки и сохраняет фактические результаты без подгонки.
-- Неизвестно, даёт ли `Model#raytest` корректный `Face`/`instance_path` для вложенных групп в SketchUp 2024+ и какова точность на 1 000 объектах; требуется реальный запуск.
-- Поведение `Transformation` при зеркалировании/масштабировании не проверено и может повлиять на правила размещения.
+- Единицы мм↔SketchUp внутренние дюймы и обратная конвертация точны на уровне `~1e-11 мм`; `Length#to_f` нужно использовать при операциях с `Vector3d` (в API `Vector3d#*` — cross product, скалярное умножение не оператор).
+- `Model#raytest` корректно возвращает точку, путь и Face (включая вложенную группу) в SketchUp Pro 2027; нормали поверхностей и вложенной группы преобразуются корректно.
+- Размещение 1000 компонентов по нормали с offset работает с нулевой ошибкой позиции и ориентацией dot=1.0; скорость ~1.6 с на 1000 объектов на данной машине.
+- Зеркальный/масштабированный transform сохраняет отрицательный determinant и корректно наблюдается; правила ограничения reflection должны быть учтены архитектором для размещения.
+- macOS не проверялась.
 
 ## 10. Status
 
-**Blocked** — скрипт подготовлен, но реальный запуск в SketchUp Pro 2024+ Windows/macOS недоступен.
+**Verified (Windows 2027)** — 7/7 PASS; run4 подтверждает все критерии P-06. macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений нет. **RISK-07** и **RISK-08** остаются **Unverified**; ADR/Q и `geometry_spec.md` не меняются до фактических измерений.
+`RISK-07` и `RISK-08` для Windows 2027 подтверждены. Зафиксировать в geometry adapter: смещения через `Vector3d.new`/`length=` (не `*`), использовать raycast path/нормали и явную обработку mirrored determinant. `geometry_spec.md` не изменялся.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в новой пустой модели SketchUp Pro 2024+ отдельно на Windows и macOS.
-2. Сохранить `result.json`, тестовый SKP и точные версии окружения.
-3. Зафиксировать фактическую погрешность и результат для зеркальных/масштабированных компонентов; при отклонении > 0,01 мм согласовать tolerance/fallback с архитектором.
-4. Повторить проверки вложенных `instance_path` в связке с P-09.
+1. Использовать в production-коде явные helper-ы для скалярного умножения `Geom::Vector3d` и конвертации `Length#to_f`.
+2. Повторить P-06 на macOS и сравнить время размещения/размер SKP.
+3. Для mirrored/scaled instance согласовать с архитектором правило проверки ориентации (determinant < 0) до реализации размещения.

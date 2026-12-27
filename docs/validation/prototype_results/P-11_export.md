@@ -10,7 +10,7 @@
 | Instructions | `prototype/P-11_export/README.md` |
 | Prototype version | 1.0.0 |
 | Report date (UTC) | 2026-12-26 |
-| Report status | `Blocked` |
+| Report status | `Partially Verified` |
 
 ## 2. Objective
 
@@ -29,6 +29,8 @@
 - локально установлен Ruby 3.2.9 (`2025-07-24 revision 8f611e0c46`, Linux x86_64) с REXML 3.3.9, CSV 3.2.6, JSON 2.6.3, Zlib 3.0.0; это **не** встроенный Ruby SketchUp;
 - также доступен Python 3.10.12 и LibreOffice 7.3.7.2 (Linux, headless);
 - локальный preflight не заменяет проверку на Windows/macOS, в SketchUp Ruby и в Microsoft Excel.
+
+> **Историческая запись:** раздел 3 описывает среду подготовки до запусков; фактические результаты Windows 2027 — в разделах 6–10.
 
 ## 4. Test Cases
 
@@ -50,65 +52,44 @@
 
 ## 6. Actual Results
 
-**Целевой запуск в SketchUp Pro 2024+ (Windows/macOS) не выполнялся.** Runtime SketchUp Ruby, Microsoft Excel и целевые Windows/macOS не проверялись; ответ о доступности библиотек в SketchUp Ruby отсутствует.
+**Windows 2027 (run2, `Windows_2027_run2`, 2026-12-26T21:04:58Z): 3/3 checks PASS.**
 
-Локальный pure-Ruby preflight (Ruby 3.2.9, Linux, **не** SketchUp и **не** целевые ОС):
-- CSV round-trip обычный и с BOM: **PASS** (4 строки, 6 колонок, обычный файл 431 байт, BOM-файл 434 байта, BOM присутствует, RU/UK/Unicode и спецсимволы сохранены);
-- генерация minimal XLSX: **PASS** (`probe.xlsx` 2 814 байт, 7 entries);
-- собственная проверка ZIP (`verify_zip`): `valid=true`, `crc_ok=true`, содержимое всех 7 entries совпало;
-- независимая проверка Python `zipfile`: `testzip()` вернул `None` (без ошибок), все 7 имён entries корректны;
-- REXML-ветка (Ruby 3.2.9, REXML 3.3.9): `available=true`, `ok=true`, все 7 XML-частей разобраны без ошибок;
-- независимая проверка Python `ElementTree`: все 7 XML-частей разобраны без ошибок;
-- LibreOffice 7.3.7.2 (Linux, headless) открыл `probe.xlsx` без ошибки формата (exit=0): HTML-экспорт содержит оба листа `Devices`/`Cables`, `DEV-001`, `CBL-001`, кириллицу RU/UK; CSV-экспорт с явным UTF-8 фильтром содержит корректную кириллицу. При экспорте в CSV с фильтром по умолчанию кириллица вышла как `?` из-за кодировки экспорта LibreOffice, а не из-за ZIP/XML — это отдельное ограничение CLI-фильтра.
-
-Важно: локальный preflight подтверждает лишь исправность алгоритма на Ruby 3.2.9/Linux и открытие minimal XLSX в Linux LibreOffice; он не подтверждает работу в SketchUp Ruby, целевых Windows/macOS или Microsoft Excel, а тем более полную production-совместимость.
-
-Локальная статическая проверка: `ruby -c prototype/P-11_export/run.rb` (Ruby 3.2.9) — синтаксис OK. В ходе preflight исправлены: сравнение CSV после парсинга (строковые значения), raw deflate (`-Zlib::MAX_WBITS`) для ZIP и CSV expected rows.
+- Dependency probe в SketchUp Ruby 3.4.9/Windows 2027: `csv`, `zlib`, `json`, `rexml/document` — **available**; сторонние `zip`, `rubyzip`, `write_xlsx`, `caxlsx`, `axlsx`, `nokogiri` — **unavailable** (`LoadError`).
+- CSV export/import: 4 строки, 6 колонок; обычный файл 436 байт, BOM-вариант 439 байт; RU/UK/Unicode и спецсимволы `; | & < >` round-trip PASS; generate 0.000175 с, write 0.000370 с, read 0.00385 с, parse 0.000307 с.
+- Minimal XLSX: `probe.xlsx` 2 814 байт, 7 ZIP entries (Devices/Cables), structural/ZIP/CRC/XML verification PASS; write 0.00097 с, verify 0.0052 с; использует stdlib `zlib` (сторонние XLSX gem отсутствуют).
+- **Не подтверждено:** открытие `probe.xlsx` в Microsoft Excel/LibreOffice Calc на Windows/macOS и скриншоты; `excel_compatibility_verified=false`. Автоматическая ZIP/XML-проверка не заменяет офисное приложение.
+- Локальный Linux preflight (Ruby 3.2.9/LibreOffice 7.3.7.2 headless) остаётся дополнительным подтверждением алгоритма, не целевой Windows/Excel.
 
 ## 7. Measurements
 
-Целевые измерения SketchUp/Windows/macOS отсутствуют.
-
-Локальный preflight (не target, приведён только как техническая проверка алгоритма):
-- Ruby 3.2.9 (Linux x86_64): CSV-файл 431 байт, BOM-файл 434 байта, 4 строки;
-- minimal XLSX: 2 814 байт, 7 ZIP entries, ZIP CRC/структура/XML OK (проверено Ruby `verify_zip`, REXML 3.3.9, Python `zipfile`/`ElementTree`);
-- LibreOffice 7.3.7.2 headless: открытие `probe.xlsx` — exit=0; HTML/CSV (UTF-8) экспорт содержит оба листа и кириллицу.
-
-Численные performance-бюджеты не устанавливаются.
+- CSV: bytes 436 / BOM 439; generate 0.000175 с; write 0.000370 с; read 0.00385 с; parse 0.000307 с.
+- XLSX: 2 814 байт, 7 entries; write 0.00097 с; verify 0.0052 с.
+- Dependency probe: stdlib csv/zlib/json/rexml true; zip/rubyzip/write_xlsx/caxlsx/axlsx/nokogiri false.
+- Локальный preflight Linux: minimal XLSX открыт LibreOffice headless export=HTML/CSV с листами Devices/Cables и кириллицей (не Windows/Excel).
 
 ## 8. Evidence
 
-Подготовленные файлы:
-- `prototype/P-11_export/run.rb`;
-- `prototype/P-11_export/README.md`.
-
-Локальный preflight выполнялся во временном каталоге вне репозитория (`/tmp/opencode/preflight_ruby_out/`); в репозиторий артефакты не добавлялись.
-
-Планируемые evidence при реальном запуске:
-- `docs/validation/prototype_results/evidence/P-11_export/<timestamp>_<platform>/result.json`;
-- `export_probe.csv`, `export_probe_bom.csv`, `probe.xlsx`;
-- скриншоты открытия `probe.xlsx` в Excel/LibreOffice Calc и фиксация версий приложений;
-- отдельные наборы Windows/macOS.
+- `ElectroPro_Windows_2027_run2_evidence.zip` → `P-11_export/20261226T210458Z_x64-mswin64_140/{result.json,export_probe.csv,export_probe_bom.csv,probe.xlsx}` (3/3 PASS).
+- `result.json` содержит `dependency_probe`, `stdlib`, `minimal_xlsx_entries`, `excel_compatibility_verified=false`.
+- Скриншоты Excel/LibreOffice отсутствуют.
 
 ## 9. Findings
 
-- Локальный preflight на Ruby 3.2.9 показал, что pure-Ruby генерация минимального OOXML+ZIP на stdlib `zlib` технически возможна и проходит структурную/CRC/XML-проверку, включая нативную REXML-ветку; это не решает вопрос production-объёма (форматирование, итоги, группировки, shared strings, стили, совместимость Excel/LibreOffice).
-- Minimal `probe.xlsx` успешно открыт LibreOffice 7.3.7.2 (Linux, headless) с экспортом обоих листов и кириллицы, но Microsoft Excel и целевые Windows/macOS ещё не проверены; полная совместимость — **не подтверждена**.
-- Доступность `rexml`, `csv`, `zlib` и сторонних gem в реальном SketchUp Ruby остаётся неизвестной; это ключевой результат P-11 на целевых ОС.
-- В локальном окружении Ruby 3.2.9 — отдельная установка вне SketchUp; она не доказывает наличие тех же версий и gem в SketchUp Pro 2024+/2027.
-- Решение об обязательном XLSX-подходе (pure-Ruby OOXML, одобренная зависимость или иной вариант) остаётся за архитектором; Q-23 не пересматривается прототипом.
+- В SketchUp Pro 2027 на Windows доступны только stdlib `csv`, `zlib`, `json`, `rexml/document`; сторонних ZIP/XLSX gem нет. Pure-Ruby генерация минимального OOXML+ZIP на `zlib` работает в SketchUp Ruby: `probe.xlsx` структурно валиден (7 entries, CRC/XML).
+- CSV на stdlib работает с RU/UK/Unicode, BOM и спецсимволами; скорость высокая.
+- Для production multi-sheet XLSX с форматированием/итогами/группировками pure-Ruby OOXML потребует значительного объёма реализации; внешних gem нет. Решение (pure-Ruby OOXML vs одобренная зависимость vs пересмотр формата) остаётся архитектору; Q-23 не изменено.
+- Совместимость `probe.xlsx` с Microsoft Excel/LibreOffice Calc на Windows не проверена; поэтому `Partially Verified`.
 
 ## 10. Status
 
-**Blocked** — целевой запуск в SketchUp Pro 2024+ Windows/macOS и ручная проверка Excel/LibreOffice недоступны; локальный pure-Ruby preflight пройден, но не считается подтверждением целевой среды.
+**Partially Verified (Windows 2027)** — 3/3 автоматических проверки PASS; ручное открытие XLSX в Excel/LibreOffice Calc на Windows/macOS не подтверждено; macOS не проверялась. Исторический статус до запусков: `Blocked`.
 
 ## 11. Architecture Impact
 
-Подтверждённых изменений архитектуры нет. **RISK-18** остаётся **Unverified** для целевой среды. Требование Q-23 (CSV и multi-sheet XLSX) не отменяется; при отсутствии приемлемого варианта прототип передаёт архитектору варианты и ограничения для явного решения.
+`RISK-18`/часть `RISK-01` подтверждены для Windows 2027: stdlib состав известен, pure-Ruby minimal XLSX технически возможен; production-объём XLSX и решение по зависимости — открытый вопрос архитектору. Q-23 не пересматривалось.
 
 ## 12. Recommendation
 
-1. Запустить `run.rb` в SketchUp Pro 2024+ отдельно на Windows и macOS; сохранить `result.json` и файлы CSV/XLSX.
-2. Открыть `probe.xlsx` в Microsoft Excel и LibreOffice Calc на целевых ОС, зафиксировать предупреждения/корректность листов и кириллицы скриншотами.
-3. Зафиксировать версии Ruby/gem, наличие/отсутствие `rexml`, `zlib`, `csv` и сторонних библиотек в SketchUp Ruby.
-4. Передать архитектору сравнительный отчёт по подходам XLSX с оценкой объёма pure-Ruby реализации или зависимости (лицензия, размер, совместимость Ruby).
+1. Открыть `probe.xlsx` из run2 в Microsoft Excel (Windows) и LibreOffice Calc (Windows/macOS), проверить листы `Devices`/`Cables`, кириллицу/числа и приложить скриншоты.
+2. Вынести архитектору оценку pure-Ruby OOXML (форматирование, итоги, группировки, shared strings) vs зависимости.
+3. Повторить dependency probe на macOS.
